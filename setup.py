@@ -6,7 +6,7 @@ import re
 
 import setuptools
 
-NAME = 'django-celery-beat'
+NAME = 'django-celery-pulse'
 PACKAGE = 'django_celery_beat'
 
 # -*- Classifiers -*-
@@ -116,10 +116,20 @@ setuptools.setup(
     description=meta['doc'],
     long_description=long_description,
     long_description_content_type=long_description_content_type,
-    keywords='django celery beat periodic task database',
+    keywords='django celery beat pulse periodic task database scheduler',
     author=meta['author'],
     author_email=meta['contact'],
+    maintainer='fulgerulnegru',
     url=meta['homepage'],
+    project_urls={
+        'Source': 'https://github.com/fulgerulnegru/django-celery-pulse',
+        'Issues': 'https://github.com/fulgerulnegru/django-celery-pulse/issues',
+        'Changelog': (
+            'https://github.com/fulgerulnegru/django-celery-pulse'
+            '/blob/main/Changelog'
+        ),
+        'Upstream': 'https://github.com/celery/django-celery-beat',
+    },
     platforms=['any'],
     license='BSD',
     python_requires='>=3.8',

@@ -7,8 +7,23 @@
 Next
 ====
 
+.. _version-2.10.0:
+
+2.10.0 (Celery Pulse)
+=====================
+:release-date: 2026-12-13
+
+- First release of **Celery Pulse**, a drop-in compatible fork of
+  django-celery-beat (distribution name ``django-celery-pulse``; the Python
+  package remains ``django_celery_beat``).
+- Django 6.1 support: Django requirement is now ``>=3.2.25,<6.2``
+  (fixes celery/django-celery-beat#1079).
+- Verified with Celery 5.6.x and 5.7.x.
 - Use the stable Django 6.1 release in the test matrix.
 - Test on Python 3.15 with Django 6.1.
+- CI runs on GitHub-hosted ``ubuntu-latest`` runners.
+- Includes all upstream changes merged to ``main`` after 2.9.0.
+- Maintained by @fulgerulnegru.
 
 .. _version-2.9.0:
 

@@ -9,7 +9,7 @@ globals().update(conf.build_config(
     # version_stable='1.4',
     canonical_url='http://django-celery-beat.readthedocs.io',
     webdomain='',
-    github_project='celery/django-celery-beat',
+    github_project='fulgerulnegru/django-celery-pulse',
     copyright='2016',
     django_settings='proj.settings',
     include_intersphinx={'python', 'sphinx', 'django', 'celery'},

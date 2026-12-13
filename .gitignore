@@ -34,3 +34,6 @@ coverage.xml
 .python-version
 venv
 .env
+
+# local virtualenvs
+.venv*/

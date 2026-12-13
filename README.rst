@@ -1,13 +1,85 @@
 =====================================================================
- Database-backed Periodic Tasks
+ Celery Pulse — Database-backed Periodic Tasks for Django
 =====================================================================
+
+**Celery Pulse** is a community-maintained, drop-in compatible fork of
+`django-celery-beat <https://github.com/celery/django-celery-beat>`_.
+
+It exists because ``django-celery-beat`` 2.9.0 (the latest release on PyPI)
+pins ``Django<6.1``, which blocks upgrading to Django 6.1 — see
+`celery/django-celery-beat#1079 <https://github.com/celery/django-celery-beat/issues/1079>`_.
+The fix is already on upstream ``main`` but has not been released.
+Celery Pulse ships that code, verified against Django 5.2, 6.0 and 6.1.
+
+Drop-in compatibility
+=====================
+
+* The Python package is still ``django_celery_beat`` — **no code changes needed**.
+* Same Django app label, same models, same migrations, same database tables.
+* ``CELERY_BEAT_SCHEDULER = 'django_celery_beat.schedulers:DatabaseScheduler'``
+  and ``celery beat -S django`` keep working unchanged.
+
+Migrating from django-celery-beat
+=================================
+
+Both distributions install the same ``django_celery_beat`` package, so only
+one of them may be installed at a time::
+
+    pip uninstall -y django-celery-beat
+    pip install django-celery-pulse
+
+Until the PyPI release is live you can install straight from the GitHub
+release tag::
+
+    pip install "django-celery-pulse @ git+https://github.com/fulgerulnegru/django-celery-pulse.git@v2.10.0"
+
+Then run ``python manage.py migrate`` as usual (no new migrations are added).
+
+With ``uv``, replace the dependency in ``pyproject.toml``::
+
+    dependencies = [
+        "django-celery-pulse>=2.10.0",
+    ]
+
+.. note::
+   If another package in your environment depends on ``django-celery-beat``,
+   pip/uv will try to install it alongside Celery Pulse. In that case use an
+   override, e.g. ``[tool.uv] override-dependencies`` or install with
+   ``pip install --no-deps``.
+
+Once upstream publishes a release with Django 6.1 support you can switch back
+to ``django-celery-beat`` at any time — the database schema is identical.
+
+Tested matrix
+=============
+
+* Django 5.2, 6.0, 6.1
+* Celery 5.6.x and 5.7.x
+* Python 3.10 – 3.15 (see ``tox.ini`` / CI)
+
+Maintenance
+===========
+
+Celery Pulse is maintained by `@fulgerulnegru <https://github.com/fulgerulnegru>`_.
+
+* Bug reports and pull requests: https://github.com/fulgerulnegru/django-celery-pulse/issues
+* Compatibility fixes for new Django / Celery / Python releases are the top
+  priority — the goal is to ship support shortly after each stable release.
+* Relevant fixes merged upstream are pulled in regularly, and fixes made here
+  are offered back to ``django-celery-beat`` whenever possible.
+
+Celery Pulse is distributed under the same BSD 3-Clause license as
+``django-celery-beat``; all credit for the original work goes to its authors
+(Ask Solem, Asif Saif Uddin and contributors).
+
 
 |build-status| |coverage| |license| |pyversion| |pyimp|
 
-:Version: 2.9.0
+:Version: 2.10.0
 :Web: http://django-celery-beat.readthedocs.io/
-:Download: http://pypi.python.org/pypi/django-celery-beat
-:Source: http://github.com/celery/django-celery-beat
+:Source: https://github.com/fulgerulnegru/django-celery-pulse
+:Download: https://pypi.org/project/django-celery-pulse/
+:Source (upstream): http://github.com/celery/django-celery-beat
 :DeepWiki: |deepwiki|
 :Keywords: django, celery, beat, periodic task, cron, scheduling
 
@@ -323,24 +395,24 @@ TZ Awareness:
 If you have a project that is time zone naive, you can set ``DJANGO_CELERY_BEAT_TZ_AWARE=False`` in your settings file.
 
 
-.. |build-status| image:: https://github.com/celery/django-celery-beat/actions/workflows/test.yml/badge.svg
+.. |build-status| image:: https://github.com/fulgerulnegru/django-celery-pulse/actions/workflows/test.yml/badge.svg
     :alt: Build status
-    :target: https://github.com/celery/django-celery-beat/actions/workflows/test.yml
+    :target: https://github.com/fulgerulnegru/django-celery-pulse/actions/workflows/test.yml
 
-.. |coverage| image:: https://codecov.io/github/celery/django-celery-beat/coverage.svg?branch=main
-    :target: https://codecov.io/github/celery/django-celery-beat?branch=main
+.. |coverage| image:: https://codecov.io/github/fulgerulnegru/django-celery-pulse/coverage.svg?branch=main
+    :target: https://codecov.io/github/fulgerulnegru/django-celery-pulse?branch=main
 
-.. |license| image:: https://img.shields.io/pypi/l/django-celery-beat.svg#foo
+.. |license| image:: https://img.shields.io/pypi/l/django-celery-pulse.svg#foo
     :alt: BSD License
     :target: https://opensource.org/licenses/BSD-3-Clause
 
-.. |pyversion| image:: https://img.shields.io/pypi/pyversions/django-celery-beat.svg#foo
+.. |pyversion| image:: https://img.shields.io/pypi/pyversions/django-celery-pulse.svg#foo
     :alt: Supported Python versions.
-    :target: http://pypi.python.org/pypi/django-celery-beat/
+    :target: https://pypi.org/project/django-celery-pulse/
 
-.. |pyimp| image:: https://img.shields.io/pypi/implementation/django-celery-beat.svg#foo
+.. |pyimp| image:: https://img.shields.io/pypi/implementation/django-celery-pulse.svg#foo
     :alt: Support Python implementations.
-    :target: http://pypi.python.org/pypi/django-celery-beat/
+    :target: https://pypi.org/project/django-celery-pulse/
 
 .. |deepwiki| image:: https://devin.ai/assets/deepwiki-badge.png
     :alt: Ask http://DeepWiki.com
