@@ -421,14 +421,21 @@ class CrontabSchedule(models.Model):
         # Match the cron fields in the crontab's own timezone, the same
         # frame remaining_delta() evaluates them in.
         start_time = initial_start_time.astimezone(schedule.tz)
-        if (
-            start_time.minute in schedule.minute
-            and start_time.hour in schedule.hour
+        same_day_and_hour = (
+            start_time.hour in schedule.hour
             and start_time.day in schedule.day_of_month
             and start_time.month in schedule.month_of_year
             and start_time.isoweekday() % 7 in schedule.day_of_week
-        ):
-            return start_time
+        )
+        if same_day_and_hour:
+            if start_time.minute in schedule.minute:
+                return start_time
+            # Next match later in the same hour. Celery < 5.7's
+            # remaining_delta() skips it and jumps to the next day.
+            later = [m for m in schedule.minute if m > start_time.minute]
+            if later:
+                return start_time.replace(
+                    minute=min(later), second=0, microsecond=0)
         start, ends_in, now = schedule.remaining_delta(start_time)
         return start + ends_in
 

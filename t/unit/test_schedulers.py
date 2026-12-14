@@ -1400,6 +1400,18 @@ class test_DatabaseScheduler(SchedulerCase):
             year=2027)
 
     @pytest.mark.django_db
+    def test_crontab_due_start_time_later_in_same_hour(self):
+        # Celery 5.6's remaining_delta() skips a later match in the same
+        # hour; due_start_time() must not depend on that.
+        utc = ZoneInfo('UTC')
+        cron = CrontabSchedule.objects.create(
+            minute='15,45', hour='10', timezone='UTC')
+        start_time = datetime(2026, 5, 27, 10, 20, 30, tzinfo=utc)
+
+        assert cron.due_start_time(start_time, utc) == datetime(
+            2026, 5, 27, 10, 45, tzinfo=utc)
+
+    @pytest.mark.django_db
     def test_crontab_due_start_time_uses_crontab_timezone(self):
         tokyo = ZoneInfo('Asia/Tokyo')
         cron = CrontabSchedule.objects.create(
