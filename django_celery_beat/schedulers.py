@@ -17,8 +17,7 @@ from celery.utils.time import maybe_make_aware
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import close_old_connections, transaction
-from django.db.models import Case, Exists, F, IntegerField, OuterRef, Q, When
-from django.db.models.functions import Cast
+from django.db.models import Exists, OuterRef, Q
 from django.db.utils import DatabaseError, InterfaceError
 from django.utils import timezone
 from kombu.utils.encoding import safe_repr, safe_str
@@ -327,52 +326,40 @@ class DatabaseScheduler(Scheduler):
         Build a query to exclude crontab tasks based on their hour value,
         adjusted for timezone differences relative to the server.
 
-        This creates an annotation for each crontab task that represents the
-        server-equivalent hour, then filters on that annotation.
+        The server-hour window is computed in Python for every timezone in
+        use, and crontabs are then matched on their textual ``hour`` value.
+        This keeps the generated SQL free of casts and arithmetic, which
+        broke on Oracle (ORA-01722 when casting ``'*'``, #1054) and on
+        MySQL drivers that mishandle the ``%`` operator (#922).
         """
         # Get server time based on Django settings
-
         server_time = aware_now()
         server_hour = server_time.hour
 
         # Window of +/- 2 hours around the current hour in server tz.
-        hours_to_include = [
+        hours_to_include = {
             (server_hour + offset) % 24 for offset in range(-2, 3)
-        ]
-        hours_to_include += [4]  # celery's default cleanup task
+        }
+        hours_to_include.add(4)  # celery's default cleanup task
 
-        # Get all tasks with a simple numeric hour value
-        valid_numeric_hours = self._get_valid_hour_formats()
-        numeric_hour_tasks = CrontabSchedule.objects.filter(
-            hour__in=valid_numeric_hours
-        )
+        excluded_crontabs = Q(pk__in=[])
+        for timezone_name in self._get_unique_timezone_names():
+            try:
+                tz_offset = self._get_timezone_offset(timezone_name)
+            except Exception:  # unknown/empty timezone: use hour as is
+                tz_offset = 0
+            excluded_hours = [
+                hour for hour in range(24)
+                if (hour + tz_offset) % 24 not in hours_to_include
+            ]
+            if excluded_hours:
+                excluded_crontabs |= Q(
+                    timezone=timezone_name,
+                    hour__in=self._hour_values(excluded_hours),
+                )
 
-        # Annotate these tasks with their server-hour equivalent
-        annotated_tasks = numeric_hour_tasks.annotate(
-            # Cast hour string to integer
-            hour_int=Cast('hour', IntegerField()),
-
-            # Calculate server-hour based on timezone offset
-            server_hour=Case(
-                # Handle each timezone specifically
-                *[
-                    When(
-                        timezone=timezone_name,
-                        then=(
-                            F('hour_int')
-                            + self._get_timezone_offset(timezone_name)
-                            + 24
-                        ) % 24
-                    )
-                    for timezone_name in self._get_unique_timezone_names()
-                ],
-                # Default case - use hour as is
-                default=F('hour_int')
-            )
-        )
-
-        excluded_hour_task_ids = annotated_tasks.exclude(
-            server_hour__in=hours_to_include
+        excluded_hour_task_ids = CrontabSchedule.objects.filter(
+            excluded_crontabs
         ).values_list('id', flat=True)
 
         # Build the final exclude query:
@@ -382,6 +369,16 @@ class DatabaseScheduler(Scheduler):
         )
 
         return exclude_query
+
+    @staticmethod
+    def _hour_values(hours):
+        """Textual forms of the given hours: ``"7"`` and ``"07"``."""
+        values = []
+        for hour in hours:
+            values.append(str(hour))
+            if hour < 10:
+                values.append(f"{hour:02d}")
+        return values
 
     def _get_valid_hour_formats(self):
         """
@@ -394,7 +391,9 @@ class DatabaseScheduler(Scheduler):
 
     def _get_unique_timezone_names(self):
         """Get a list of all unique timezone names used in CrontabSchedule"""
-        return CrontabSchedule.objects.values_list(
+        # Clear the model's default ordering: otherwise the ordering columns
+        # are added to SELECT DISTINCT and timezones are repeated (#947).
+        return CrontabSchedule.objects.order_by().values_list(
             'timezone', flat=True
         ).distinct()
 
