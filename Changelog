@@ -7,6 +7,13 @@
 Next
 ====
 
+- **Breaking:** drop support for end-of-life Django versions. Django
+  requirement is now ``>=5.2.20,<6.2`` (Django 5.2 LTS, 6.0 and 6.1).
+  Projects on older Django should stay on 2.10.x or use django-celery-beat.
+- Require Python 3.10+ (``python_requires``), matching Django 5.2.
+- Require ``django-timezone-field>=7.2.2``.
+- Remove Django 3.2 and 4.2 from the test matrix; update trove classifiers.
+
 .. _version-2.10.0:
 
 2.10.0 (Celery Pulse)
