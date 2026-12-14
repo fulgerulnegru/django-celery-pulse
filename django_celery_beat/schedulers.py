@@ -344,10 +344,7 @@ class DatabaseScheduler(Scheduler):
 
         excluded_crontabs = Q(pk__in=[])
         for timezone_name in self._get_unique_timezone_names():
-            try:
-                tz_offset = self._get_timezone_offset(timezone_name)
-            except Exception:  # unknown/empty timezone: use hour as is
-                tz_offset = 0
+            tz_offset = self._get_timezone_offset(timezone_name)
             excluded_hours = [
                 hour for hour in range(24)
                 if (hour + tz_offset) % 24 not in hours_to_include
