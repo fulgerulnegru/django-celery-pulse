@@ -1,4 +1,6 @@
 """Periodic Task Admin interface."""
+from datetime import datetime
+
 from celery import current_app
 from celery.utils import cached_property
 from django import forms
@@ -7,6 +9,7 @@ from django.contrib import admin, messages
 from django.db.models import Case, Value, When
 from django.forms.widgets import Select
 from django.template.defaultfilters import pluralize
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext_lazy
 from kombu.utils.json import loads
@@ -226,42 +229,33 @@ class PeriodicTaskAdmin(admin.ModelAdmin):
     )
     def run_tasks(self, request, queryset):
         self.celery_app.loader.import_default_modules()
-        tasks = [(self.celery_app.tasks.get(task.task),
-                  loads(task.args),
-                  loads(task.kwargs),
-                  task.queue,
-                  task.name)
-                 for task in queryset]
-
-        if any(t[0] is None for t in tasks):
-            for i, t in enumerate(tasks):
-                if t[0] is None:
-                    break
-
-            # variable "i" will be set because list "tasks" is not empty
-            not_found_task_name = queryset[i].task
-
-            self.message_user(
-                request,
-                _(f'task "{not_found_task_name}" not found'),
-                level=messages.ERROR,
-            )
-            return
+        tasks = []
+        for periodic_task in queryset:
+            celery_task = self.celery_app.tasks.get(periodic_task.task)
+            if celery_task is None:
+                self.message_user(
+                    request,
+                    _(f'task "{periodic_task.task}" not found'),
+                    level=messages.ERROR,
+                )
+                return
+            try:
+                options = self._send_options(periodic_task)
+            except ValueError:
+                self.message_user(
+                    request,
+                    _(f'task "{periodic_task.name}" has invalid headers'),
+                    level=messages.ERROR,
+                )
+                return
+            tasks.append((celery_task,
+                          loads(periodic_task.args),
+                          loads(periodic_task.kwargs),
+                          options))
 
         task_ids = [
-            task.apply_async(
-                args=args,
-                kwargs=kwargs,
-                queue=queue,
-                headers={'periodic_task_name': periodic_task_name}
-            )
-            if queue and len(queue)
-            else task.apply_async(
-                args=args,
-                kwargs=kwargs,
-                headers={'periodic_task_name': periodic_task_name}
-            )
-            for task, args, kwargs, queue, periodic_task_name in tasks
+            task.apply_async(args=args, kwargs=kwargs, **options)
+            for task, args, kwargs, options in tasks
         ]
         tasks_run = len(task_ids)
         self.message_user(
@@ -272,6 +266,36 @@ class PeriodicTaskAdmin(admin.ModelAdmin):
                 pluralize(tasks_run, _('was,were')),
             ),
         )
+
+    @staticmethod
+    def _send_options(periodic_task):
+        """Return the execution options beat would send for this task.
+
+        Mirrors ``schedulers.ModelEntry`` so that "Run selected tasks"
+        honours queue, exchange, routing key, priority, expiry and custom
+        headers (celery/django-celery-beat#803).
+        """
+        options = {}
+        for option in ('queue', 'exchange', 'routing_key', 'priority'):
+            value = getattr(periodic_task, option)
+            if value is None or value == '':
+                continue
+            options[option] = value
+
+        expires = periodic_task.expires_
+        # An absolute expiry that has already passed would make the worker
+        # discard a task the user explicitly asked to run.
+        if expires and not (
+            isinstance(expires, datetime) and expires <= timezone.now()
+        ):
+            options['expires'] = expires
+
+        headers = loads(periodic_task.headers or '{}')
+        if not isinstance(headers, dict):
+            raise ValueError('headers must be a JSON object')
+        headers['periodic_task_name'] = periodic_task.name
+        options['headers'] = headers
+        return options
 
 
 class PeriodicTaskInline(admin.TabularInline):

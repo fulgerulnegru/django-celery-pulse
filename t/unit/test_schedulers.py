@@ -1935,6 +1935,76 @@ class test_modeladmin_PeriodicTaskAdmin(SchedulerCase):
         assert 'periodic_task_name' in self.captured_headers
         assert self.captured_headers['periodic_task_name'] == self.m1.name
 
+    def _run_m1_capturing(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr('celery.app.task.Task.apply_async',
+                            lambda *args, **kwargs: calls.append(kwargs))
+        ma = PeriodicTaskAdmin(PeriodicTask, self.site)
+        self.request = self.patch_request(self.request_factory.get('/'))
+        ma.run_tasks(self.request, PeriodicTask.objects.filter(id=self.m1.id))
+        return calls
+
+    @pytest.mark.timeout(5)
+    def test_run_task_applies_execution_options(self, monkeypatch):
+        """Regression for celery/django-celery-beat#803."""
+        self.m1.queue = 'q1'
+        self.m1.exchange = 'ex1'
+        self.m1.routing_key = 'rk1'
+        self.m1.priority = 7
+        self.m1.expire_seconds = 30
+        self.m1.headers = '{"tenant": "acme"}'
+        self.m1.save()
+
+        calls = self._run_m1_capturing(monkeypatch)
+
+        assert len(calls) == 1
+        sent = calls[0]
+        assert sent['queue'] == 'q1'
+        assert sent['exchange'] == 'ex1'
+        assert sent['routing_key'] == 'rk1'
+        assert sent['priority'] == 7
+        assert sent['expires'] == 30
+        assert sent['headers'] == {
+            'tenant': 'acme', 'periodic_task_name': self.m1.name}
+
+    @pytest.mark.timeout(5)
+    def test_run_task_matches_beat_options(self, monkeypatch):
+        self.m1.queue = 'q1'
+        self.m1.priority = 3
+        self.m1.expires = timezone.now() + timedelta(hours=1)
+        self.m1.headers = '{"a": 1}'
+        self.m1.save()
+
+        calls = self._run_m1_capturing(monkeypatch)
+        entry = EntryTrackSave(self.m1, app=self.app)
+
+        sent = dict(calls[0])
+        sent.pop('args'), sent.pop('kwargs')
+        assert sent == entry.options
+
+    @pytest.mark.timeout(5)
+    def test_run_task_skips_blank_and_past_options(self, monkeypatch):
+        self.m1.queue = ''
+        self.m1.expires = timezone.now() - timedelta(minutes=1)
+        self.m1.save()
+
+        calls = self._run_m1_capturing(monkeypatch)
+
+        assert 'queue' not in calls[0]
+        assert 'expires' not in calls[0]
+
+    @pytest.mark.timeout(5)
+    def test_run_task_invalid_headers(self, monkeypatch):
+        self.m1.headers = '["not", "a", "dict"]'
+        self.m1.save()
+
+        calls = self._run_m1_capturing(monkeypatch)
+
+        assert calls == []
+        queued = self.request._messages._queued_messages
+        assert len(queued) == 1
+        assert 'invalid headers' in str(queued[0].message)
+
 
 @pytest.mark.django_db
 class test_timezone_offset_handling:
