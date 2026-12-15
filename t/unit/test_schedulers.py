@@ -700,6 +700,63 @@ class test_DatabaseSchedulerFromAppConf(SchedulerCase):
         assert self.m1.interval
         assert self.m1.crontab is None
 
+    def _conf_with_options(self, **options):
+        entry = self.app.conf.beat_schedule[self.entry_name]
+        entry['options'] = dict(entry['options'], **options)
+        self.app.conf.beat_schedule = {self.entry_name: entry}
+        return entry
+
+    def test_extra_options_from_beat_schedule_are_sent(self):
+        """Regression for celery/django-celery-beat#954."""
+        self._conf_with_options(MessageGroupId='reminders',
+                                delivery_mode=2)
+
+        s = self.Scheduler(app=self.app)
+        entry = s.schedule[self.entry_name]
+
+        assert entry.options['MessageGroupId'] == 'reminders'
+        assert entry.options['delivery_mode'] == 2
+        assert entry.options['queue'] == 'extra_queue'
+
+        sent = {}
+        s.app.send_task = lambda *args, **kwargs: sent.update(kwargs)
+        s.apply_async(entry, producer=None, advance=False)
+        assert sent['MessageGroupId'] == 'reminders'
+
+    def test_database_columns_win_over_beat_schedule(self):
+        self._conf_with_options(MessageGroupId='g1')
+        self.Scheduler(app=self.app)
+        PeriodicTask.objects.filter(name=self.entry_name).update(
+            queue='edited_in_admin')
+
+        model = PeriodicTask.objects.get(name=self.entry_name)
+        entry = self.Scheduler.Entry(model, app=self.app)
+
+        assert entry.options['queue'] == 'edited_in_admin'
+        assert entry.options['MessageGroupId'] == 'g1'
+
+    def test_beat_schedule_options_need_matching_task(self):
+        self._conf_with_options(MessageGroupId='g1')
+        self.Scheduler(app=self.app)
+        PeriodicTask.objects.filter(name=self.entry_name).update(
+            task='another.task')
+
+        model = PeriodicTask.objects.get(name=self.entry_name)
+        entry = self.Scheduler.Entry(model, app=self.app)
+
+        assert 'MessageGroupId' not in entry.options
+
+    def test_entry_without_beat_schedule_has_no_extra_options(self):
+        self.app.conf.beat_schedule = {}
+        model = self.create_model_interval(schedule(timedelta(seconds=10)))
+        model.save()
+
+        entry = self.Scheduler.Entry(model, app=self.app)
+
+        assert set(entry.options) <= {
+            'queue', 'exchange', 'routing_key', 'priority', 'expires',
+            'headers'}
+
 
 @pytest.mark.django_db
 class test_DatabaseScheduler(SchedulerCase):
