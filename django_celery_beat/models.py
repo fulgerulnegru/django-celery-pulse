@@ -240,6 +240,14 @@ class ClockedSchedule(models.Model):
         verbose_name = _('clocked')
         verbose_name_plural = _('clocked')
         ordering = ['clocked_time']
+        constraints = [
+            # One row per clocked time, so get_or_create() is safe under
+            # concurrency (celery/django-celery-beat#980).
+            models.UniqueConstraint(
+                fields=['clocked_time'],
+                name='django_celery_beat_clockedschedule_unique_time',
+            ),
+        ]
 
     def __str__(self):
         return f'{make_aware(self.clocked_time)}'
