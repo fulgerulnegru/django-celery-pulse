@@ -1502,6 +1502,65 @@ class test_DatabaseScheduler(SchedulerCase):
 
     @pytest.mark.django_db
     @patch('django_celery_beat.schedulers.aware_now')
+    def test_crontab_exclude_query_has_no_sql_cast_or_modulo(
+        self, mock_aware_now
+    ):
+        """Regression for #1054 (Oracle) and #922 (MySQL).
+
+        The exclude query must not cast the textual ``hour`` column or use
+        SQL arithmetic: Oracle evaluates the cast on rows holding ``'*'``.
+        """
+        mock_aware_now.return_value = datetime(
+            2023, 1, 1, 17, 0, 0, tzinfo=ZoneInfo('UTC'))
+        CrontabSchedule.objects.create(hour='*', timezone='UTC')
+        CrontabSchedule.objects.create(hour='*/2', timezone='Europe/Paris')
+        CrontabSchedule.objects.create(hour='3', timezone='Asia/Tokyo')
+
+        qs = PeriodicTask.objects.exclude(
+            self.s._get_crontab_exclude_query())
+        sql = str(qs.query).upper()
+        assert 'CAST' not in sql
+        assert '%' not in sql
+        assert 'MOD(' not in sql
+
+    @pytest.mark.django_db
+    @patch('django_celery_beat.schedulers.aware_now')
+    def test_crontab_exclude_query_wildcards_and_padded_hours(
+        self, mock_aware_now
+    ):
+        mock_aware_now.return_value = datetime(
+            2023, 1, 1, 7, 0, 0, tzinfo=ZoneInfo('UTC'))
+        tasks = {}
+        for name, hour in [('star', '*'), ('step', '*/3'), ('list', '6,9'),
+                           ('padded-in', '07'), ('plain-in', '8'),
+                           ('padded-out', '01'), ('plain-out', '15'),
+                           ('cleanup', '04')]:
+            tasks[name] = self.create_model(
+                name=name,
+                crontab=CrontabSchedule.objects.create(
+                    hour=hour, minute='0', timezone='UTC'),
+            )
+            tasks[name].save()
+
+        excluded = set(PeriodicTask.objects.filter(
+            self.s._get_crontab_exclude_query()).values_list('name', flat=True))
+
+        # Server hour 7: window is 5-9 plus the 4 o'clock cleanup hour.
+        assert excluded & set(tasks) == {'padded-out', 'plain-out'}
+
+    @pytest.mark.django_db
+    def test_get_unique_timezone_names_has_no_duplicates(self):
+        """Regression for #947: model ordering leaked into SELECT DISTINCT."""
+        for hour in ('1', '2', '3'):
+            CrontabSchedule.objects.create(hour=hour, timezone='UTC')
+            CrontabSchedule.objects.create(hour=hour, timezone='Asia/Tokyo')
+
+        names = [str(tz) for tz in self.s._get_unique_timezone_names()]
+
+        assert sorted(names) == ['Asia/Tokyo', 'UTC']
+
+    @pytest.mark.django_db
+    @patch('django_celery_beat.schedulers.aware_now')
     @patch('django.utils.timezone.get_current_timezone')
     def test_crontab_timezone_conversion(self, mock_get_tz, mock_aware_now):
         # Set up mocks for server timezone and current time
