@@ -106,12 +106,20 @@ setuptools.setup(
         'ez_setup', 't', 't.*',
     ]),
     version=meta['version'],
-    description=meta['doc'],
+    description=(
+        'Celery Pulse: maintained, drop-in compatible fork of '
+        'django-celery-beat (database-backed periodic tasks) '
+        'with Django 6.1 support and scheduler fixes.'
+    ),
     long_description=long_description,
     long_description_content_type=long_description_content_type,
-    keywords='django celery beat pulse periodic task database scheduler',
+    keywords=(
+        'django celery beat celery-beat django-celery-beat pulse periodic '
+        'task database scheduler cron crontab'
+    ),
+    # Original authors are credited; questions about this fork go to its
+    # issue tracker, not to the django-celery-beat maintainers.
     author=meta['author'],
-    author_email=meta['contact'],
     maintainer='fulgerulnegru',
     url=meta['homepage'],
     project_urls={

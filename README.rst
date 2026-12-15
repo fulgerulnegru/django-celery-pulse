@@ -5,11 +5,44 @@
 **Celery Pulse** is a community-maintained, drop-in compatible fork of
 `django-celery-beat <https://github.com/celery/django-celery-beat>`_.
 
-It exists because ``django-celery-beat`` 2.9.0 (the latest release on PyPI)
-pins ``Django<6.1``, which blocks upgrading to Django 6.1 — see
-`celery/django-celery-beat#1079 <https://github.com/celery/django-celery-beat/issues/1079>`_.
-The fix is already on upstream ``main`` but has not been released.
-Celery Pulse ships that code, verified against Django 5.2, 6.0 and 6.1.
+It started because ``django-celery-beat`` 2.9.0 (the latest release on PyPI)
+pins ``Django<6.1`` (`celery/django-celery-beat#1079
+<https://github.com/celery/django-celery-beat/issues/1079>`_). Since then it
+also ships fixes for long-standing scheduler bugs, each with regression tests.
+
+|pypi| |downloads| |build-status|
+
+.. |pypi| image:: https://img.shields.io/pypi/v/django-celery-pulse.svg
+    :alt: PyPI version
+    :target: https://pypi.org/project/django-celery-pulse/
+
+.. |downloads| image:: https://img.shields.io/pypi/dm/django-celery-pulse.svg
+    :alt: Monthly downloads
+    :target: https://pypistats.org/packages/django-celery-pulse
+
+What you get over django-celery-beat 2.9.0
+==========================================
+
+* **Django 6.1** support (Django 5.2 LTS, 6.0, 6.1; Python 3.10+).
+* **No lock timeouts under concurrency:** the change marker is written once
+  per transaction after COMMIT instead of ``SELECT ... FOR UPDATE`` on a
+  single shared row (django-celery-beat #1000). *2.12.0*
+* **Beat starts on Oracle and MySQL** again: the crontab exclude query no
+  longer casts the ``hour`` column or uses SQL ``%`` (#1054, #922). *2.11.0*
+* **Crontab tasks with a ``start_time`` run on time:** no more runs up to
+  5 minutes late (#1044, a 2.8.0 regression) or before their first slot
+  (#912). *2.11.0, 2.14.0*
+* **``CELERY_BEAT_SCHEDULE`` options are kept**, e.g. ``MessageGroupId`` for
+  SQS FIFO queues (#954). *2.14.0*
+* **Unique ``ClockedSchedule``:** concurrent ``get_or_create()`` no longer
+  creates duplicates; existing duplicates are merged on migrate (#980).
+  *2.12.0*
+* **Admin "Run selected tasks"** sends the same options as beat: priority,
+  expiry, routing, headers (#803). *2.11.0*
+* ``day_of_week`` only accepts values Celery can schedule (0-6); ``7`` was
+  accepted but never ran (#892). *2.12.0*
+
+Full list: `Changelog <https://github.com/fulgerulnegru/django-celery-pulse/blob/main/Changelog>`_.
 
 Drop-in compatibility
 =====================
@@ -28,7 +61,10 @@ one of them may be installed at a time::
     pip uninstall -y django-celery-beat
     pip install django-celery-pulse
 
-Then run ``python manage.py migrate`` as usual (no new migrations are added).
+Then run ``python manage.py migrate``. Celery Pulse adds migrations
+``0020``-``0023`` on top of django-celery-beat 2.9.0's ``0019`` (an index, a
+help-text change, merging duplicate ``ClockedSchedule`` rows and a unique
+constraint).
 
 With ``uv``, replace the dependency in ``pyproject.toml``::
 
@@ -42,8 +78,17 @@ With ``uv``, replace the dependency in ``pyproject.toml``::
    override, e.g. ``[tool.uv] override-dependencies`` or install with
    ``pip install --no-deps``.
 
-Once upstream publishes a release with Django 6.1 support you can switch back
-to ``django-celery-beat`` at any time — the database schema is identical.
+Switching back to django-celery-beat
+------------------------------------
+
+Unapply the extra migrations first, then swap the packages::
+
+    python manage.py migrate django_celery_beat 0019
+    pip uninstall -y django-celery-pulse
+    pip install django-celery-beat
+
+Merged duplicate ``ClockedSchedule`` rows stay merged (the data migration is
+not reversed); everything else returns to the upstream schema.
 
 Tested matrix
 =============
@@ -60,8 +105,9 @@ Celery Pulse is maintained by `@fulgerulnegru <https://github.com/fulgerulnegru>
 * Bug reports and pull requests: https://github.com/fulgerulnegru/django-celery-pulse/issues
 * Compatibility fixes for new Django / Celery / Python releases are the top
   priority — the goal is to ship support shortly after each stable release.
-* Relevant fixes merged upstream are pulled in regularly, and fixes made here
-  are offered back to ``django-celery-beat`` whenever possible.
+* Relevant fixes merged upstream are pulled in regularly.
+* Please report Celery Pulse problems here, not on the django-celery-beat
+  tracker.
 
 Celery Pulse is distributed under the same BSD 3-Clause license as
 ``django-celery-beat``; all credit for the original work goes to its authors
