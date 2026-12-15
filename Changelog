@@ -7,12 +7,31 @@
 Next
 ====
 
+.. _version-2.11.0:
+
+2.11.0 (Celery Pulse)
+=====================
+:release-date: 2026-12-15
+
 - **Breaking:** drop support for end-of-life Django versions. Django
   requirement is now ``>=5.2.20,<6.2`` (Django 5.2 LTS, 6.0 and 6.1).
   Projects on older Django should stay on 2.10.x or use django-celery-beat.
 - Require Python 3.10+ (``python_requires``), matching Django 5.2.
 - Require ``django-timezone-field>=7.2.2``.
 - Remove Django 3.2 and 4.2 from the test matrix; update trove classifiers.
+- Fix ``DatabaseScheduler`` failing to start on Oracle (``ORA-01722``) and
+  on some MySQL drivers: the crontab exclude query no longer casts the hour
+  column or uses SQL modulo (celery/django-celery-beat#1054,
+  celery/django-celery-beat#922).
+- Fix ``_get_unique_timezone_names()`` returning each timezone once per
+  crontab row (celery/django-celery-beat#947).
+- Fix crontab tasks with a future ``start_time`` running up to
+  ``SCHEDULE_SYNC_MAX_INTERVAL`` (5 min) late, a regression since 2.8.0
+  (celery/django-celery-beat#1044). Also works around a Celery 5.6
+  ``remaining_delta()`` issue with a later match in the same hour.
+- The admin "Run selected tasks" action now sends the same execution
+  options as beat: exchange, routing key, priority, expires/expire_seconds
+  and custom headers (celery/django-celery-beat#803).
 
 .. _version-2.10.0:
 
