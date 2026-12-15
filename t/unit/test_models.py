@@ -12,6 +12,7 @@ from celery import schedules
 from django.apps import apps
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from django.db.migrations.autodetector import MigrationAutodetector
 from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.questioner import NonInteractiveMigrationQuestioner
@@ -205,8 +206,14 @@ class IntervalScheduleTestCase(TestCase, TestDuplicatesMixin):
 class ClockedScheduleTestCase(TestCase, TestDuplicatesMixin):
 
     def test_duplicate_schedules(self):
+        # clocked_time is unique since migration 0023 (#980): a second row
+        # is rejected and from_schedule() returns the existing one.
         kwargs = {'clocked_time': timezone.now()}
-        self._test_duplicate_schedules(ClockedSchedule, kwargs)
+        sched1 = ClockedSchedule.objects.create(**kwargs)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ClockedSchedule.objects.create(**kwargs)
+        assert ClockedSchedule.from_schedule(sched1.schedule) == sched1
+        assert ClockedSchedule.objects.filter(**kwargs).count() == 1
 
     # IMPORTANT: we must have a valid timezone (not UTC) for accurate testing
     @override_settings(TIME_ZONE='Africa/Cairo')
