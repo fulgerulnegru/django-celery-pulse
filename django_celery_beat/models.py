@@ -409,8 +409,34 @@ class CrontabSchedule(models.Model):
             return cls.objects.filter(**spec).first()
 
     def due_start_time(self, initial_start_time, tz):
-        start_time = initial_start_time.astimezone(tz)
-        start, ends_in, now = self.schedule.remaining_delta(start_time)
+        """Return when a task with this crontab should first run.
+
+        If ``initial_start_time`` itself falls inside a matching crontab
+        minute, the task is due at ``initial_start_time``. Otherwise it is
+        due at the next match after it. Without the first check a crontab
+        pinned to the start_time slot (e.g. a one-off on a given date) was
+        woken up at the *next* match, a year or more later (#1044).
+        """
+        schedule = self.schedule
+        # Match the cron fields in the crontab's own timezone, the same
+        # frame remaining_delta() evaluates them in.
+        start_time = initial_start_time.astimezone(schedule.tz)
+        same_day_and_hour = (
+            start_time.hour in schedule.hour
+            and start_time.day in schedule.day_of_month
+            and start_time.month in schedule.month_of_year
+            and start_time.isoweekday() % 7 in schedule.day_of_week
+        )
+        if same_day_and_hour:
+            if start_time.minute in schedule.minute:
+                return start_time
+            # Next match later in the same hour. Celery < 5.7's
+            # remaining_delta() skips it and jumps to the next day.
+            later = [m for m in schedule.minute if m > start_time.minute]
+            if later:
+                return start_time.replace(
+                    minute=min(later), second=0, microsecond=0)
+        start, ends_in, now = schedule.remaining_delta(start_time)
         return start + ends_in
 
 

@@ -1358,6 +1358,72 @@ class test_DatabaseScheduler(SchedulerCase):
         assert not is_due
         assert next_check == pytest.approx(expected_delay, abs=60)
 
+    def test_crontab_with_start_time_inside_pinned_slot(self, app):
+        """Regression for celery/django-celery-beat#1044.
+
+        A crontab pinned to the calendar slot of a future start_time must
+        wake at start_time, not at the next match (a year or more away).
+        """
+        test_start_time = (app.now() + timedelta(minutes=2)).replace(
+            second=0, microsecond=0)
+        utc_start = test_start_time.astimezone(ZoneInfo('UTC'))
+        task = self.create_model(
+            name='pinned-slot',
+            crontab=CrontabSchedule.objects.create(
+                minute=str(utc_start.minute), hour=str(utc_start.hour),
+                day_of_month=str(utc_start.day),
+                month_of_year=str(utc_start.month), timezone='UTC'),
+            start_time=test_start_time)
+        task.save()
+
+        is_due, next_check = EntryTrackSave(task, app=app).is_due()
+
+        assert not is_due
+        expected_delay = (test_start_time - app.now()).total_seconds()
+        assert next_check == pytest.approx(expected_delay, abs=60)
+
+    @pytest.mark.django_db
+    def test_crontab_due_start_time_matching_and_next_slot(self):
+        utc = ZoneInfo('UTC')
+        cron = CrontabSchedule.objects.create(
+            minute='30', hour='10', day_of_month='27', month_of_year='5',
+            timezone='UTC')
+
+        on_slot = datetime(2026, 5, 27, 10, 30, tzinfo=utc)
+        assert cron.due_start_time(on_slot, utc) == on_slot
+        mid_slot = on_slot + timedelta(seconds=45)
+        assert cron.due_start_time(mid_slot, utc) == mid_slot
+        before_slot = on_slot - timedelta(minutes=1)
+        assert cron.due_start_time(before_slot, utc) == on_slot
+        after_slot = on_slot + timedelta(minutes=1)
+        assert cron.due_start_time(after_slot, utc) == on_slot.replace(
+            year=2027)
+
+    @pytest.mark.django_db
+    def test_crontab_due_start_time_later_in_same_hour(self):
+        # Celery 5.6's remaining_delta() skips a later match in the same
+        # hour; due_start_time() must not depend on that.
+        utc = ZoneInfo('UTC')
+        cron = CrontabSchedule.objects.create(
+            minute='15,45', hour='10', timezone='UTC')
+        start_time = datetime(2026, 5, 27, 10, 20, 30, tzinfo=utc)
+
+        assert cron.due_start_time(start_time, utc) == datetime(
+            2026, 5, 27, 10, 45, tzinfo=utc)
+
+    @pytest.mark.django_db
+    def test_crontab_due_start_time_uses_crontab_timezone(self):
+        tokyo = ZoneInfo('Asia/Tokyo')
+        cron = CrontabSchedule.objects.create(
+            minute='0', hour='9', timezone='Asia/Tokyo')
+        start_time = datetime(2026, 5, 27, 8, 30, tzinfo=tokyo)
+
+        # The scheduler passes its own (here: UTC) timezone; the crontab
+        # fields must still be matched in the crontab's timezone.
+        due = cron.due_start_time(start_time, ZoneInfo('UTC'))
+
+        assert due == datetime(2026, 5, 27, 9, 0, tzinfo=tokyo)
+
     def test_crontab_with_start_time_tick(self, app):
         PeriodicTask.objects.all().delete()
         s = self.Scheduler(app=self.app)
