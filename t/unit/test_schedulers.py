@@ -1512,7 +1512,9 @@ class test_DatabaseScheduler(SchedulerCase):
             start_time=start_time)
         m2.save()
 
-        while timezone.now() < slot - timedelta(seconds=2):
+        # m1 runs every 3s, so in the last 3s before the slot m2 is
+        # legitimately next in the heap; stop checking well before that.
+        while timezone.now() < slot - timedelta(seconds=5):
             s.tick()
             assert s._heap[0][2].name != m2.name
             time.sleep(0.05)
