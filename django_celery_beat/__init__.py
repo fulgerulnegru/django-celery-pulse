@@ -5,7 +5,7 @@
 import re
 from collections import namedtuple
 
-__version__ = '2.12.0'
+__version__ = '2.14.0'
 __author__ = 'Asif Saif Uddin, Ask Solem'
 __contact__ = 'auvipy@gmail.com, ask@celeryproject.org'
 __homepage__ = 'https://github.com/fulgerulnegru/django-celery-pulse'

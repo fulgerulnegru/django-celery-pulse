@@ -7,6 +7,23 @@
 Next
 ====
 
+.. _version-2.14.0:
+
+2.14.0 (Celery Pulse)
+=====================
+:release-date: 2026-12-15
+
+- Version 2.13.x is intentionally skipped.
+- Fix crontab and solar tasks with a ``start_time`` in the past that never
+  ran: they no longer run immediately but wait for their next matching
+  slot; a slot from before the task existed never fires
+  (celery/django-celery-beat#912). Interval tasks are unchanged.
+- Send options from ``CELERY_BEAT_SCHEDULE`` that have no database column,
+  e.g. ``MessageGroupId`` for SQS FIFO queues. They are taken from the
+  configuration entry with the same name and task; database columns still
+  take precedence (celery/django-celery-beat#954).
+- No migrations.
+
 .. _version-2.12.0:
 
 2.12.0 (Celery Pulse)
