@@ -51,3 +51,36 @@ def patching(monkeypatch):
         monkeypatch.setattr(attr, MagicMock())
 
     return _patching
+
+
+_on_commit_mode = {'real': False}
+
+
+@pytest.fixture(scope='session', autouse=True)
+def beat_marker_on_commit_runs_immediately():
+    """Run on_commit callbacks right away in tests.
+
+    PeriodicTasks.update_changed() writes the change marker after COMMIT
+    (#1000), but tests run inside transactions that are never committed.
+    Session scoped so it also covers setUpClass/setUpTestData. Tests marked
+    ``real_on_commit`` keep Django's real behaviour.
+    """
+    from django.db import transaction  # noqa: PLC0415
+
+    original = transaction.on_commit
+
+    def on_commit(func, using=None, robust=False):
+        if _on_commit_mode['real']:
+            return original(func, using=using, robust=robust)
+        return func()
+
+    transaction.on_commit = on_commit
+    yield
+    transaction.on_commit = original
+
+
+@pytest.fixture(autouse=True)
+def _real_on_commit_marker(request):
+    _on_commit_mode['real'] = 'real_on_commit' in request.keywords
+    yield
+    _on_commit_mode['real'] = False
