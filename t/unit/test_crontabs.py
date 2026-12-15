@@ -1,5 +1,6 @@
 from unittest import TestCase
 
+from celery.schedules import crontab as celery_crontab
 from django.core.exceptions import ValidationError
 
 from django_celery_beat import validators
@@ -295,18 +296,17 @@ class DayOfWeekTests(TestCase):
             validators.day_of_week_validator('*')
             validators.day_of_week_validator('1')
             validators.day_of_week_validator('6')
-            validators.day_of_week_validator('7')
 
             validators.day_of_week_validator('1,2,6')
             validators.day_of_week_validator('6,2')
             validators.day_of_week_validator('5,6,4,6')
 
             validators.day_of_week_validator('1-4')
-            validators.day_of_week_validator('1-7')
+            validators.day_of_week_validator('0-6')
+            validators.day_of_week_validator('mon-fri')
 
             validators.day_of_week_validator('*/4')
             validators.day_of_week_validator('*/6')
-            validators.day_of_week_validator('2-7/5')
         except ValidationError as e:
             self.fail(e)
 
@@ -333,6 +333,18 @@ class DayOfWeekTests(TestCase):
     def test_space(self):
         with self.assertRaises(ValidationError):
             validators.day_of_week_validator('1, 2')
+
+    def test_seven_is_rejected(self):
+        # Regression for celery/django-celery-beat#892: Celery only
+        # accepts 0-6, so a saved "7" would never run.
+        for value in ('7', '1-7', '6,7', '2-7/5'):
+            with self.assertRaises(ValidationError):
+                validators.day_of_week_validator(value)
+
+    def test_accepted_values_are_schedulable(self):
+        for value in ('*', '0', '6', '0-6', '*/2', 'sun', 'mon-fri', 'MoN'):
+            validators.day_of_week_validator(value)
+            celery_crontab(day_of_week=value)
 
     def test_big_number(self):
         with self.assertRaises(ValidationError):

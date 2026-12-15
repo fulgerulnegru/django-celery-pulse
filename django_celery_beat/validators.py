@@ -1,6 +1,7 @@
 """Validators."""
 
 import crontab
+from celery.schedules import ParseException, crontab_parser
 from django.core.exceptions import ValidationError
 
 
@@ -95,8 +96,20 @@ def month_of_year_validator(value):
 
 
 def day_of_week_validator(value):
-    """Validate day of week crontab value."""
+    """Validate day of week crontab value.
+
+    Celery numbers the days 0-6 (Sunday is 0) and rejects 7, so values
+    such as ``7`` or ``1-7`` passed the generic cron check but could never
+    be scheduled (celery/django-celery-beat#892).
+    """
     _validate_crontab(value, 4)
+    try:
+        crontab_parser(7).parse(value)
+    except (ParseException, ValueError) as e:
+        raise ValidationError(
+            'Days of the week must be 0-6 (Sunday is 0) or names '
+            '(sun-sat): {}'.format(e)
+        )
 
 
 def _validate_crontab(value, index):
