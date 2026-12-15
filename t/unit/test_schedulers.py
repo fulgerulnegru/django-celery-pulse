@@ -1424,7 +1424,76 @@ class test_DatabaseScheduler(SchedulerCase):
 
         assert due == datetime(2026, 5, 27, 9, 0, tzinfo=tokyo)
 
+    def test_crontab_with_past_start_time_waits_for_next_slot(self, app):
+        """Regression for celery/django-celery-beat#912.
+
+        start_time < now < next crontab slot and the task never ran: beat
+        must wait for the slot instead of running immediately.
+        """
+        now = app.now()
+        crontab_time = now + timedelta(minutes=2)
+        task = self.create_model_crontab(
+            crontab(minute=f'{crontab_time.minute}'),
+            start_time=now - timedelta(minutes=2))
+
+        is_due, next_check = EntryTrackSave(task, app=app).is_due()
+
+        assert not is_due
+        assert next_check == pytest.approx(2 * 60, abs=60)
+
+    def test_crontab_start_time_ignores_slots_before_task_existed(self, app):
+        """A slot between start_time and the task's creation must not fire."""
+        utc = ZoneInfo('UTC')
+        now = app.now().astimezone(utc)
+        slot = (now - timedelta(hours=1)).replace(second=0, microsecond=0)
+        task = self.create_model(
+            name='created-after-start',
+            crontab=CrontabSchedule.objects.create(
+                minute=str(slot.minute), hour=str(slot.hour),
+                timezone='UTC'),
+            start_time=now - timedelta(hours=3))
+        task.save()
+
+        is_due, next_check = EntryTrackSave(task, app=app).is_due()
+
+        assert not is_due
+        assert next_check > 20 * 3600
+
+    def test_crontab_start_time_past_slot_after_creation_runs(self, app):
+        """A slot missed after creation and start_time still runs once."""
+        utc = ZoneInfo('UTC')
+        now = app.now().astimezone(utc)
+        slot = (now - timedelta(hours=1)).replace(second=0, microsecond=0)
+        task = self.create_model(
+            name='missed-slot',
+            crontab=CrontabSchedule.objects.create(
+                minute=str(slot.minute), hour=str(slot.hour),
+                timezone='UTC'),
+            start_time=now - timedelta(hours=3))
+        task.save()
+        PeriodicTask.objects.filter(pk=task.pk).update(
+            date_changed=now - timedelta(hours=2))
+        task.refresh_from_db()
+
+        is_due, _ = EntryTrackSave(task, app=app).is_due()
+
+        assert is_due
+
+    def test_interval_with_past_start_time_runs_immediately(self, app):
+        task = self.create_model_interval(
+            schedule(timedelta(hours=1)),
+            start_time=app.now() - timedelta(minutes=2))
+
+        is_due, _ = EntryTrackSave(task, app=app).is_due()
+
+        assert is_due
+
     def test_crontab_with_start_time_tick(self, app):
+        """A crontab task with a future start_time must not block the heap.
+
+        Until its first slot after start_time, the task is never at the top
+        of the heap; ticks keep serving the other (interval) task.
+        """
         PeriodicTask.objects.all().delete()
         s = self.Scheduler(app=self.app)
         assert not s._heap
@@ -1433,23 +1502,20 @@ class test_DatabaseScheduler(SchedulerCase):
         m1.save()
 
         now = timezone.now()
-        start_time = now + timedelta(minutes=1)
-        crontab_trigger_time = now + timedelta(minutes=2)
+        start_time = now + timedelta(seconds=5)
+        # First crontab slot after start_time: the next minute boundary.
+        slot = (start_time + timedelta(minutes=1)).replace(
+            second=0, microsecond=0)
 
         m2 = self.create_model_crontab(
-            crontab(minute=f'{crontab_trigger_time.minute}'),
+            crontab(minute=f'{slot.minute}'),
             start_time=start_time)
         m2.save()
 
-        e2 = EntryTrackSave(m2, app=self.app)
-        is_due, _ = e2.is_due()
-
-        max_iterations = 1000
-        iterations = 0
-        while (not is_due and iterations < max_iterations):
+        while timezone.now() < slot - timedelta(seconds=2):
             s.tick()
             assert s._heap[0][2].name != m2.name
-            is_due, _ = e2.is_due()
+            time.sleep(0.05)
 
     @pytest.mark.django_db
     def test_crontab_exclusion_logic_basic(self):
