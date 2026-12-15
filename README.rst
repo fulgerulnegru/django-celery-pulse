@@ -28,17 +28,12 @@ one of them may be installed at a time::
     pip uninstall -y django-celery-beat
     pip install django-celery-pulse
 
-Until the PyPI release is live you can install straight from the GitHub
-release tag::
-
-    pip install "django-celery-pulse @ git+https://github.com/fulgerulnegru/django-celery-pulse.git@v2.10.0"
-
 Then run ``python manage.py migrate`` as usual (no new migrations are added).
 
 With ``uv``, replace the dependency in ``pyproject.toml``::
 
     dependencies = [
-        "django-celery-pulse>=2.10.0",
+        "django-celery-pulse>=2.11.0",
     ]
 
 .. note::
@@ -75,7 +70,7 @@ Celery Pulse is distributed under the same BSD 3-Clause license as
 
 |build-status| |coverage| |license| |pyversion| |pyimp|
 
-:Version: 2.10.0
+:Version: 2.11.0
 :Web: http://django-celery-beat.readthedocs.io/
 :Source: https://github.com/fulgerulnegru/django-celery-pulse
 :Download: https://pypi.org/project/django-celery-pulse/
