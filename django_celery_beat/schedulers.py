@@ -130,31 +130,6 @@ class ModelEntry(ScheduleEntry):
 
         self.last_run_at = model.last_run_at
 
-    #: Entry options that are stored in PeriodicTask columns.
-    column_options = frozenset((
-        'queue', 'exchange', 'routing_key', 'priority', 'headers',
-        'expire_seconds',
-    ))
-
-    def _beat_schedule_options(self, model):
-        """Extra send options for ``model`` from ``beat_schedule``.
-
-        Only used when the configuration has an entry with the same name
-        and the same task, i.e. the task was installed from it.
-        """
-        beat_schedule = getattr(self.app.conf, 'beat_schedule', None)
-        if not isinstance(beat_schedule, Mapping):
-            return {}
-        conf_entry = beat_schedule.get(model.name)
-        if not isinstance(conf_entry, Mapping) \
-                or conf_entry.get('task') != model.task:
-            return {}
-        options = conf_entry.get('options')
-        if not isinstance(options, Mapping):
-            return {}
-        return {key: value for key, value in options.items()
-                if key not in self.column_options}
-
     def _disable(self, model):
         model.no_changes = True
         model.enabled = False
@@ -278,6 +253,31 @@ class ModelEntry(ScheduleEntry):
             'headers': dumps(headers or {}),
             'expire_seconds': expire_seconds,
         }
+
+    #: Entry options that are stored in PeriodicTask columns.
+    column_options = frozenset((
+        'queue', 'exchange', 'routing_key', 'priority', 'headers',
+        'expire_seconds',
+    ))
+
+    def _beat_schedule_options(self, model):
+        """Extra send options for ``model`` from ``beat_schedule``.
+
+        Only used when the configuration has an entry with the same name
+        and the same task, i.e. the task was installed from it.
+        """
+        beat_schedule = getattr(self.app.conf, 'beat_schedule', None)
+        if not isinstance(beat_schedule, Mapping):
+            return {}
+        conf_entry = beat_schedule.get(model.name)
+        if not isinstance(conf_entry, Mapping) \
+                or conf_entry.get('task') != model.task:
+            return {}
+        options = conf_entry.get('options')
+        if not isinstance(options, Mapping):
+            return {}
+        return {key: value for key, value in options.items()
+                if key not in self.column_options}
 
     def __repr__(self):
         return '<ModelEntry: {} {}(*{}, **{}) {}>'.format(
