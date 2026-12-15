@@ -23,7 +23,7 @@ except ImportError:  # pragma: no cover
 from django.conf import settings
 from django.core.exceptions import MultipleObjectsReturned, ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import IntegrityError, models, router, transaction
 from django.utils.translation import gettext_lazy as _
 
 from . import querysets, validators
@@ -459,11 +459,48 @@ class PeriodicTasks(models.Model):
     @classmethod
     def changed(cls, instance, **kwargs):
         if not instance.no_changes:
-            cls.update_changed()
+            cls.update_changed(**kwargs)
 
     @classmethod
     def update_changed(cls, **kwargs):
-        cls.objects.update_or_create(ident=1, defaults={'last_update': now()})
+        """Tell beat that the schedule changed.
+
+        Every save of a task or schedule touches the single ``ident=1`` row.
+        Inside a transaction (``ATOMIC_REQUESTS``, ``atomic()``) a write to
+        that row keeps it locked until COMMIT, so concurrent writers queued
+        on it and hit lock timeouts (celery/django-celery-beat#1000).
+
+        The marker is therefore written once per transaction, *after*
+        COMMIT, with a plain UPDATE (no ``SELECT ... FOR UPDATE``). The lock
+        is held only for that single statement, and the timestamp is never
+        older than the data beat will read. A rolled back transaction
+        changes nothing. Outside a transaction it is written immediately.
+        """
+        using = kwargs.get('using') or router.db_for_write(cls)
+        connection = transaction.get_connection(using)
+        if not connection.in_atomic_block:
+            cls._write_marker(using)
+            return
+        pending = getattr(connection, 'run_on_commit', None) or ()
+        if any(getattr(item[1], '_beat_marker', False) for item in pending):
+            return  # already scheduled for this transaction
+
+        def write_marker():
+            cls._write_marker(using)
+
+        write_marker._beat_marker = True
+        transaction.on_commit(write_marker, using=using, robust=True)
+
+    @classmethod
+    def _write_marker(cls, using):
+        manager = cls.objects.using(using)
+        if manager.filter(ident=1).update(last_update=now()):
+            return
+        try:
+            with transaction.atomic(using=using):
+                manager.create(ident=1, last_update=now())
+        except IntegrityError:  # created concurrently
+            manager.filter(ident=1).update(last_update=now())
 
     @classmethod
     def last_change(cls):
