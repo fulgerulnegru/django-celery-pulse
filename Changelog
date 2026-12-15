@@ -7,6 +7,19 @@
 Next
 ====
 
+.. _version-2.14.1:
+
+2.14.1 (Celery Pulse)
+=====================
+:release-date: 2026-12-15
+
+- Documentation and packaging metadata only, no code changes.
+- README lists the fixes over django-celery-beat 2.9.0 and corrects the
+  migration notes: Pulse adds migrations 0020-0023; to switch back run
+  ``migrate django_celery_beat 0019`` first.
+- PyPI: descriptive summary; the original authors' e-mail addresses are no
+  longer published as this fork's contact (they remain credited as authors).
+
 .. _version-2.14.0:
 
 2.14.0 (Celery Pulse)
