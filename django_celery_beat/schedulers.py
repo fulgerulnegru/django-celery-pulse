@@ -1,6 +1,7 @@
 """Beat Scheduler Implementation."""
 import logging
 import math
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from datetime import timezone as datetime_timezone
 from multiprocessing.util import Finalize
@@ -79,7 +80,11 @@ class ModelEntry(ScheduleEntry):
             )
             self._disable(model)
 
-        self.options = {}
+        # Send options from CELERY_BEAT_SCHEDULE that have no database
+        # column (e.g. MessageGroupId for SQS FIFO queues) are not stored;
+        # take them from the configuration (celery/django-celery-beat#954).
+        # Values stored in the database columns below take precedence.
+        self.options = self._beat_schedule_options(model)
         for option in ['queue', 'exchange', 'routing_key', 'priority']:
             value = getattr(model, option)
             if value is None:
@@ -272,6 +277,31 @@ class ModelEntry(ScheduleEntry):
             'headers': dumps(headers or {}),
             'expire_seconds': expire_seconds,
         }
+
+    #: Entry options that are stored in PeriodicTask columns.
+    column_options = frozenset((
+        'queue', 'exchange', 'routing_key', 'priority', 'headers',
+        'expire_seconds',
+    ))
+
+    def _beat_schedule_options(self, model):
+        """Extra send options for ``model`` from ``beat_schedule``.
+
+        Only used when the configuration has an entry with the same name
+        and the same task, i.e. the task was installed from it.
+        """
+        beat_schedule = getattr(self.app.conf, 'beat_schedule', None)
+        if not isinstance(beat_schedule, Mapping):
+            return {}
+        conf_entry = beat_schedule.get(model.name)
+        if not isinstance(conf_entry, Mapping) \
+                or conf_entry.get('task') != model.task:
+            return {}
+        options = conf_entry.get('options')
+        if not isinstance(options, Mapping):
+            return {}
+        return {key: value for key, value in options.items()
+                if key not in self.column_options}
 
     def __repr__(self):
         return '<ModelEntry: {} {}(*{}, **{}) {}>'.format(
