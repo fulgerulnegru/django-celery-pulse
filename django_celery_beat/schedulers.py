@@ -115,15 +115,39 @@ class ModelEntry(ScheduleEntry):
                     model.last_run_at,
                     timezone.get_default_timezone(),
                 ).astimezone(datetime_timezone.utc).replace(tzinfo=None)
-            # if last_run_at is not set and
-            # model.start_time last_run_at should be in way past.
-            # This will trigger the job to run at start_time
-            # and avoid the heap block.
             if self.model.start_time:
-                model.last_run_at = model.last_run_at \
-                    - timedelta(days=365 * 30)
+                schedule = getattr(self, 'schedule', None)
+                if isinstance(schedule, (schedules.crontab, schedules.solar)):
+                    # Calendar schedules: count from the later of start_time
+                    # and the task's creation, so beat waits for the next
+                    # matching slot instead of running at once because of
+                    # a slot that passed before start_time or before the
+                    # task existed (celery/django-celery-beat#912).
+                    start_time = self._comparable_start_time(
+                        model.start_time, model.last_run_at)
+                    model.last_run_at = max(model.last_run_at, start_time)
+                else:
+                    # Intervals: put last_run_at way in the past so the
+                    # task runs at start_time and does not block the heap.
+                    model.last_run_at = model.last_run_at \
+                        - timedelta(days=365 * 30)
 
         self.last_run_at = model.last_run_at
+
+    @staticmethod
+    def _comparable_start_time(start_time, reference):
+        """Return start_time in the same naive/aware form as reference."""
+        if timezone.is_aware(reference):
+            if timezone.is_naive(start_time):
+                start_time = timezone.make_aware(
+                    start_time, timezone.get_default_timezone())
+            return start_time
+        # Naive last_run_at is UTC (see the USE_TZ=False handling above).
+        if timezone.is_naive(start_time):
+            start_time = timezone.make_aware(
+                start_time, timezone.get_default_timezone())
+        return start_time.astimezone(datetime_timezone.utc).replace(
+            tzinfo=None)
 
     def _disable(self, model):
         model.no_changes = True
