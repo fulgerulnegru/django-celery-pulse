@@ -33,7 +33,7 @@ Then run ``python manage.py migrate`` as usual (no new migrations are added).
 With ``uv``, replace the dependency in ``pyproject.toml``::
 
     dependencies = [
-        "django-celery-pulse>=2.11.0",
+        "django-celery-pulse>=2.12.0",
     ]
 
 .. note::
@@ -70,7 +70,7 @@ Celery Pulse is distributed under the same BSD 3-Clause license as
 
 |build-status| |coverage| |license| |pyversion| |pyimp|
 
-:Version: 2.11.0
+:Version: 2.12.0
 :Web: http://django-celery-beat.readthedocs.io/
 :Source: https://github.com/fulgerulnegru/django-celery-pulse
 :Download: https://pypi.org/project/django-celery-pulse/

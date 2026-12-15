@@ -7,6 +7,29 @@
 Next
 ====
 
+.. _version-2.12.0:
+
+2.12.0 (Celery Pulse)
+=====================
+:release-date: 2026-12-15
+
+- Fix lock timeouts under concurrency: the ``PeriodicTasks`` change marker
+  is now written once per transaction, after COMMIT, with a plain UPDATE
+  instead of ``SELECT ... FOR UPDATE`` (celery/django-celery-beat#1000).
+  No schema change. Note for test suites: inside a test transaction that
+  never commits, ``PeriodicTasks.last_change()`` no longer moves; use
+  ``captureOnCommitCallbacks(execute=True)`` or transactional tests.
+- ``ClockedSchedule.clocked_time`` is now unique, so concurrent
+  ``get_or_create()`` calls share one row (celery/django-celery-beat#980).
+  Migration 0022 merges existing duplicates (tasks are moved to the kept
+  row, none are deleted); migration 0023 adds the constraint. Creating a
+  second row for the same time now raises ``IntegrityError``.
+- ``day_of_week`` only accepts values Celery can schedule: 0-6 (Sunday is
+  0) or day names. ``7``, ``1-7`` etc. were accepted before but never ran
+  (celery/django-celery-beat#892). Migration 0021 only changes the help
+  text (no SQL).
+- **Upgrade:** run ``python manage.py migrate`` (migrations 0021-0023).
+
 .. _version-2.11.0:
 
 2.11.0 (Celery Pulse)
