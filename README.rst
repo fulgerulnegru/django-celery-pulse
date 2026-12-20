@@ -116,7 +116,7 @@ Celery Pulse is distributed under the same BSD 3-Clause license as
 
 |build-status| |coverage| |license| |pyversion| |pyimp|
 
-:Version: 2.14.1
+:Version: 2.14.2
 :Web: http://django-celery-beat.readthedocs.io/
 :Source: https://github.com/fulgerulnegru/django-celery-pulse
 :Download: https://pypi.org/project/django-celery-pulse/
