@@ -7,6 +7,16 @@
 Next
 ====
 
+.. _version-2.14.6:
+
+2.14.6 (Celery Pulse)
+=====================
+:release-date: 2026-12-24
+
+- Dependency update only, no code changes.
+- Require ``cron-descriptor>=2.3.20,<3.0.0``.
+- No migrations.
+
 .. _version-2.14.5:
 
 2.14.5 (Celery Pulse)
