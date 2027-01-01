@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta
 from datetime import timezone as datetime_timezone
 from multiprocessing.util import Finalize
+from time import monotonic
 
 try:
     from zoneinfo import ZoneInfo  # Python 3.9+
@@ -34,6 +35,7 @@ from .utils import NEVER_CHECK_TIMEOUT, aware_now, now
 # changes to the schedule into account.
 DEFAULT_MAX_INTERVAL = 5  # seconds
 SCHEDULE_SYNC_MAX_INTERVAL = 300  # 5 minutes
+DEFAULT_SCHEDULE_CHECK_INTERVAL = 1  # seconds
 
 ADD_ENTRY_ERROR = """\
 Cannot add entry %r to database schedule: %r. Contents: %r
@@ -362,6 +364,7 @@ class DatabaseScheduler(Scheduler):
     _initial_read = True
     _heap_invalidated = False
     _last_full_sync = None
+    _last_change_check = None
 
     def __init__(self, *args, **kwargs):
         """Initialize the database scheduler."""
@@ -524,6 +527,25 @@ class DatabaseScheduler(Scheduler):
 
         return offset_hours
 
+    def _should_check_changes(self):
+        """Whether it is time to ask the database for changes again.
+
+        ``schedule`` is read at least once per tick, and beat ticks once per
+        task it sends, so without a limit a busy beat runs one query per
+        task (celery/django-celery-beat#909).
+        """
+        interval = getattr(
+            settings, 'DJANGO_CELERY_BEAT_SCHEDULE_CHECK_INTERVAL',
+            DEFAULT_SCHEDULE_CHECK_INTERVAL)
+        current = monotonic()
+        if (
+            interval and self._last_change_check is not None
+            and current - self._last_change_check < interval
+        ):
+            return False
+        self._last_change_check = current
+        return True
+
     def schedule_changed(self):
         try:
             close_old_connections()
@@ -643,7 +665,7 @@ class DatabaseScheduler(Scheduler):
             initial = update = True
             self._initial_read = False
             self._last_full_sync = current_time
-        elif self.schedule_changed():
+        elif self._should_check_changes() and self.schedule_changed():
             info('DatabaseScheduler: Schedule changed.')
             update = True
             self._last_full_sync = current_time

@@ -1127,6 +1127,33 @@ class test_DatabaseScheduler(SchedulerCase):
         assert self.s.flushed == 1
         assert self.m2.name in self.s._dirty
 
+    def test_changes_are_checked_at_most_once_per_interval(self):
+        with override_settings(DJANGO_CELERY_BEAT_SCHEDULE_CHECK_INTERVAL=60):
+            self.s._last_change_check = None
+            with patch.object(self.s, 'schedule_changed',
+                              return_value=False) as changed:
+                for _ in range(20):
+                    self.s.schedule
+                assert changed.call_count == 1
+
+                self.s._last_change_check -= 60
+                self.s.schedule
+                assert changed.call_count == 2
+
+            # A change made in between is found by the next check.
+            self.m2.args = '[16, 16]'
+            self.m2.save()
+            assert self.s.schedule[self.m2.name].args == [2, 2]
+            self.s._last_change_check -= 60
+            assert self.s.schedule[self.m2.name].args == [16, 16]
+
+    def test_changes_are_checked_every_time_without_interval(self):
+        with patch.object(self.s, 'schedule_changed',
+                          return_value=False) as changed:
+            for _ in range(3):
+                self.s.schedule
+        assert changed.call_count == 3
+
     def test_sync_not_saves_last_run_at_while_schedule_changed(self):
         # Update e1 last_run_at and add to dirty
         e1 = self.s.schedule[self.m2.name]
