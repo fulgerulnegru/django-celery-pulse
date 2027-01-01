@@ -6,7 +6,7 @@ from celery.utils import cached_property
 from django import forms
 from django.conf import settings
 from django.contrib import admin, messages
-from django.db.models import Case, Value, When
+from django.db.models import Case, F, Value, When
 from django.forms.widgets import Select
 from django.template.defaultfilters import pluralize
 from django.utils import timezone
@@ -177,7 +177,11 @@ class PeriodicTaskAdmin(admin.ModelAdmin):
         description=_('Enable selected tasks')
     )
     def enable_tasks(self, request, queryset):
-        rows_updated = queryset.update(enabled=True)
+        # date_changed is where beat starts counting when last_run_at is
+        # empty. update() does not refresh it, so without this the task would
+        # be due at once.
+        rows_updated = queryset.update(
+            enabled=True, date_changed=timezone.now())
         PeriodicTasks.update_changed()
         self.message_user(
             request,
@@ -204,10 +208,18 @@ class PeriodicTaskAdmin(admin.ModelAdmin):
         )
 
     def _toggle_tasks_activity(self, queryset):
-        return queryset.update(enabled=Case(
-            When(enabled=True, then=Value(False)),
-            default=Value(True),
-        ))
+        # Same effect as enable_tasks and disable_tasks.
+        return queryset.update(
+            enabled=Case(
+                When(enabled=True, then=Value(False)),
+                default=Value(True),
+            ),
+            last_run_at=Case(
+                When(enabled=True, then=Value(None)),
+                default=F('last_run_at'),
+            ),
+            date_changed=timezone.now(),
+        )
 
     @admin.action(
         description=_('Toggle activity of selected tasks')

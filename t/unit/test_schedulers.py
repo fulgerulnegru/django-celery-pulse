@@ -2509,6 +2509,41 @@ class test_modeladmin_PeriodicTaskAdmin(SchedulerCase):
         setattr(request, '_messages', messages)
         return request
 
+    @pytest.mark.parametrize(('disable', 'enable'), [
+        ('toggle_tasks', 'toggle_tasks'),
+        ('disable_tasks', 'enable_tasks'),
+    ])
+    def test_reenabled_task_waits_for_its_next_run(self, disable, enable):
+        ma = PeriodicTaskAdmin(PeriodicTask, self.site)
+        request = self.patch_request(self.request_factory.get('/'))
+        long_ago = timezone.now() - timedelta(days=30)
+        queryset = PeriodicTask.objects.filter(id=self.m1.id)
+        queryset.update(last_run_at=long_ago, date_changed=long_ago)
+
+        getattr(ma, disable)(request, queryset)
+        self.m1.refresh_from_db()
+        assert self.m1.enabled is False
+        assert self.m1.last_run_at is None
+
+        # The task stayed disabled for longer than its interval.
+        queryset.update(date_changed=long_ago)
+        getattr(ma, enable)(request, queryset)
+        self.m1.refresh_from_db()
+        assert self.m1.enabled is True
+        entry = schedulers.ModelEntry(self.m1, app=self.app)
+        assert not entry.is_due().is_due
+
+    def test_enabling_an_enabled_task_keeps_last_run_at(self):
+        ma = PeriodicTaskAdmin(PeriodicTask, self.site)
+        request = self.patch_request(self.request_factory.get('/'))
+        last_run_at = timezone.now() - timedelta(days=1)
+        queryset = PeriodicTask.objects.filter(id=self.m1.id)
+        queryset.update(last_run_at=last_run_at)
+
+        ma.enable_tasks(request, queryset)
+        self.m1.refresh_from_db()
+        assert self.m1.last_run_at == last_run_at
+
     # don't hang if broker is down
     # https://github.com/celery/celery/issues/4627
     @pytest.mark.timeout(5)
