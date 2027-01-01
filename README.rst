@@ -442,6 +442,16 @@ TZ Awareness:
 If you have a project that is time zone naive, you can set ``DJANGO_CELERY_BEAT_TZ_AWARE=False`` in your settings file.
 
 
+How often beat looks for changes
+--------------------------------
+
+Beat asks the database whether the schedule changed at most once per second.
+Set ``DJANGO_CELERY_BEAT_SCHEDULE_CHECK_INTERVAL`` to another number of seconds
+to change that. A higher value means fewer queries on a beat that sends many
+tasks, but a change in the admin takes up to that long to be noticed. ``0``
+checks on every tick.
+
+
 .. |build-status| image:: https://github.com/fulgerulnegru/django-celery-pulse/actions/workflows/test.yml/badge.svg
     :alt: Build status
     :target: https://github.com/fulgerulnegru/django-celery-pulse/actions/workflows/test.yml

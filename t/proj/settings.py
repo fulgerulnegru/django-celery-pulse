@@ -119,3 +119,6 @@ USE_TZ = True
 
 STATIC_URL = '/static/'
 DJANGO_CELERY_BEAT_TZ_AWARE = True
+
+# Look for changes on every access, so that tests don't have to wait.
+DJANGO_CELERY_BEAT_SCHEDULE_CHECK_INTERVAL = 0
