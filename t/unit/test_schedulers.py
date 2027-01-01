@@ -322,6 +322,16 @@ class test_ModelEntry(SchedulerCase):
         assert e3.last_run_at > e2.last_run_at
         assert e3.total_run_count == 1
 
+    def test_next_keeps_app(self):
+        other = self.Celery('other', set_as_current=False)
+        other.conf.timezone = 'Australia/Melbourne'
+        m = self.create_model_interval(schedule(timedelta(seconds=10)))
+
+        e = next(next(self.Entry(m, app=other)))
+
+        assert e.app is other
+        assert e.last_run_at.tzinfo == other.timezone
+
     @override_settings(
         USE_TZ=False,
         DJANGO_CELERY_BEAT_TZ_AWARE=False
