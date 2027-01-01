@@ -7,6 +7,25 @@
 Next
 ====
 
+.. _version-2.15.0:
+
+2.15.0 (Celery Pulse)
+=====================
+:release-date: 2027-01-01
+
+- Beat keeps running when the database connection is lost while it reloads
+  the schedule or disables a task: it keeps the schedule it has, logs the
+  error and tries again (#46).
+- A task deleted while beat saves its run state is no longer created again,
+  and edits made in that moment are no longer overwritten (#45). Beat now
+  writes only the run state columns; a custom ``PeriodicTask.save()`` that
+  changes other columns no longer has them written at that point.
+- Crontabs with a date that never occurs, such as 31 February, are rejected
+  by validation. Existing ones are skipped and logged; on Celery 5.6 they
+  stopped beat for every task (#51).
+- Require ``cron-descriptor>=2.3.23,<3.0.0``.
+- No migrations.
+
 .. _version-2.14.9:
 
 2.14.9 (Celery Pulse)
