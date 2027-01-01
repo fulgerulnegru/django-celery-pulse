@@ -20,7 +20,7 @@ from celery.schedules import crontab, schedule, solar
 from django.contrib.admin.sites import AdminSite
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.exceptions import ObjectDoesNotExist
-from django.db.utils import DatabaseError
+from django.db.utils import DatabaseError, InterfaceError, OperationalError
 from django.test import RequestFactory, override_settings
 from django.utils import timezone
 
@@ -609,6 +609,59 @@ class test_ModelEntry(SchedulerCase):
         # The concurrent change must survive; a full-field save would have
         # clobbered it with the stale cached value.
         assert task.description == 'changed concurrently'
+
+    @pytest.mark.parametrize('error', [OperationalError, InterfaceError])
+    def test_expired_task_survives_database_error(self, error):
+        m = self.create_model_interval(
+            schedule(timedelta(seconds=10)),
+            expires=self.app.now() - timedelta(seconds=1),
+            last_run_at=self.app.now() - timedelta(minutes=1),
+        )
+        m.save()
+        last_run_at = m.last_run_at
+        e = self.Entry(m, app=self.app)
+
+        with patch.object(PeriodicTask, 'save', side_effect=error('gone')):
+            isdue, delay = e.is_due()
+
+        # Not sent, and the model still says what the database says.
+        assert not isdue
+        assert delay == schedulers.DEFAULT_MAX_INTERVAL
+        assert m.enabled is True
+        assert m.last_run_at == last_run_at
+
+        # The database is back: the next check disables it.
+        isdue, delay = e.is_due()
+        assert not isdue
+        assert delay == NEVER_CHECK_TIMEOUT
+        m.refresh_from_db()
+        assert m.enabled is False
+
+    @pytest.mark.parametrize('error', [OperationalError, InterfaceError])
+    def test_finished_one_off_survives_database_error(self, error):
+        m = self.create_model_interval(
+            schedule(timedelta(seconds=10)),
+            one_off=True,
+            total_run_count=1,
+            last_run_at=self.app.now() - timedelta(minutes=1),
+        )
+        m.save()
+        e = self.Entry(m, app=self.app)
+
+        with patch.object(PeriodicTask, 'save', side_effect=error('gone')):
+            isdue, delay = e.is_due()
+
+        # The run count must survive, otherwise the task would be sent again.
+        assert not isdue
+        assert delay == schedulers.DEFAULT_MAX_INTERVAL
+        assert m.enabled is True
+        assert m.total_run_count == 1
+
+        isdue, delay = e.is_due()
+        assert not isdue
+        assert delay == NEVER_CHECK_TIMEOUT
+        m.refresh_from_db()
+        assert m.enabled is False
 
     def test_task_with_expires(self):
         interval = 10
@@ -1303,6 +1356,47 @@ class test_DatabaseScheduler(SchedulerCase):
         # all calls to schedule, as a change may occur at any moment
         monkeypatch.setattr(self.s, 'schedule_changed', lambda: True)
         self.s.tick()
+
+    @pytest.mark.parametrize('error', [OperationalError, InterfaceError])
+    def test_tick_survives_database_error_while_reloading(self, error):
+        with patch.object(self.s, 'apply_entry'):
+            self.s.tick()
+            before = self.s._schedule
+
+            new = self.create_model_interval(schedule(timedelta(seconds=10)))
+            new.save()
+
+            with patch.object(self.s, 'enabled_models',
+                              side_effect=error('Lost connection')) as load:
+                self.s.tick()
+                assert load.called
+            # The tasks that were already loaded are kept.
+            assert self.s._schedule is before
+
+            # The database is back: the missed change is picked up at once.
+            self.s.tick()
+        assert new.name in self.s._schedule
+
+    def test_forced_sync_is_retried_after_database_error(self):
+        self.s.schedule
+        overdue = self.s._last_full_sync - timedelta(
+            seconds=schedulers.SCHEDULE_SYNC_MAX_INTERVAL + 1)
+        self.s._last_full_sync = overdue
+
+        with patch.object(self.s, 'enabled_models',
+                          side_effect=OperationalError('Lost connection')):
+            self.s.schedule
+        assert self.s._last_full_sync == overdue
+
+        self.s.schedule
+        assert self.s._last_full_sync > overdue
+
+    def test_database_error_on_initial_read_is_raised(self):
+        # Without any schedule loaded there is nothing to fall back to.
+        with patch.object(schedulers.DatabaseScheduler, 'enabled_models',
+                          side_effect=OperationalError('Lost connection')), \
+                pytest.raises(OperationalError):
+            self.Scheduler(app=self.app)
 
     def test_heap_size_is_constant(self, monkeypatch):
         # heap size is constant unless the schedule changes

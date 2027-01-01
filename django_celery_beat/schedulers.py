@@ -159,6 +159,41 @@ class ModelEntry(ScheduleEntry):
         model.enabled = False
         model.save()
 
+    def _disable_one_off(self, model):
+        model.enabled = False
+        model.total_run_count = 0  # Reset
+        model.no_changes = False  # Mark the model entry as changed
+        # Persist only the fields this method modifies; include last_run_at
+        # because PeriodicTask.save() clears it when enabled=False (see #1069).
+        model.save(update_fields=[
+            'enabled', 'total_run_count', 'last_run_at', 'date_changed',
+        ])
+
+    def _disable_when_due(self, disable):
+        """Disable the task, or retry soon if the database is unavailable.
+
+        Called from ``is_due()``, where an exception would stop beat.
+        """
+        model = self.model
+        state = {
+            field: getattr(model, field)
+            for field in ('enabled', *self.save_fields)
+        }
+        try:
+            disable(model)
+        except (DatabaseError, InterfaceError) as exc:
+            logger.exception(
+                'Cannot disable periodic task %r, will retry: %r',
+                self.name, exc,
+            )
+            # Nothing was saved: undo the in-memory changes, so the next
+            # check tries again and a one-off keeps its run count.
+            for field, value in state.items():
+                setattr(model, field, value)
+            return schedules.schedstate(False, DEFAULT_MAX_INTERVAL)
+        # Don't recheck
+        return schedules.schedstate(False, NEVER_CHECK_TIMEOUT)
+
     def is_due(self):
         if not self.model.enabled:
             # 5 second delay for re-enable.
@@ -183,23 +218,12 @@ class ModelEntry(ScheduleEntry):
         if self.model.expires is not None:
             now = self._default_now()
             if now >= self.model.expires:
-                self._disable(self.model)
-                # Don't recheck
-                return schedules.schedstate(False, NEVER_CHECK_TIMEOUT)
+                return self._disable_when_due(self._disable)
 
         # ONE OFF TASK: Disable one off tasks after they've ran once
         if self.model.one_off and self.model.enabled \
                 and self.model.total_run_count > 0:
-            self.model.enabled = False
-            self.model.total_run_count = 0  # Reset
-            self.model.no_changes = False  # Mark the model entry as changed
-            # Persist only the fields this branch modifies; include last_run_at
-            # because PeriodicTask.save() clears it when enabled=False (see #1069).
-            self.model.save(update_fields=[
-                'enabled', 'total_run_count', 'last_run_at', 'date_changed',
-            ])
-            # Don't recheck
-            return schedules.schedstate(False, NEVER_CHECK_TIMEOUT)
+            return self._disable_when_due(self._disable_one_off)
 
         # CAUTION: make_aware assumes settings.TIME_ZONE for naive datetimes,
         # while maybe_make_aware assumes utc for naive datetimes
@@ -611,6 +635,8 @@ class DatabaseScheduler(Scheduler):
     def schedule(self):
         initial = update = False
         current_time = datetime.now()
+        last_timestamp = self._last_timestamp
+        last_full_sync = self._last_full_sync
 
         if self._initial_read:
             debug('DatabaseScheduler: initial read')
@@ -638,7 +664,19 @@ class DatabaseScheduler(Scheduler):
 
         if update:
             self.sync()
-            self._schedule = self._refresh_schedule()
+            try:
+                self._schedule = self._refresh_schedule()
+            except (DatabaseError, InterfaceError) as exc:
+                if initial:
+                    raise  # no schedule to fall back to
+                logger.exception(
+                    'DatabaseScheduler: cannot reload the schedule, keeping '
+                    'the current one and retrying: %r', exc,
+                )
+                # Forget this attempt, so the next check reloads again.
+                self._last_timestamp = last_timestamp
+                self._last_full_sync = last_full_sync
+                return self._schedule
             # the schedule changed, invalidate the heap in Scheduler.tick
             if not initial:
                 self._heap = []
