@@ -27,6 +27,12 @@ What you get over django-celery-beat 2.9.0
 * **No lock timeouts under concurrency:** the change marker is written once
   per transaction after COMMIT instead of ``SELECT ... FOR UPDATE`` on a
   single shared row (django-celery-beat #1000). *2.12.0*
+* **Beat survives a lost database connection** instead of exiting: it keeps
+  the loaded schedule and retries (#943). *2.15.0*
+* **Deleted tasks stay deleted:** beat no longer recreates a task removed
+  while it saves the run state. *2.15.0*
+* **Impossible crontabs** such as 31 February are rejected and no longer stop
+  beat (#748). *2.15.0*
 * **Beat starts on Oracle and MySQL** again: the crontab exclude query no
   longer casts the ``hour`` column or uses SQL ``%`` (#1054, #922). *2.11.0*
 * **Crontab tasks with a ``start_time`` run on time:** no more runs up to
@@ -116,7 +122,7 @@ Celery Pulse is distributed under the same BSD 3-Clause license as
 
 |build-status| |coverage| |license| |pyversion| |pyimp|
 
-:Version: 2.14.9
+:Version: 2.15.0
 :Web: http://django-celery-beat.readthedocs.io/
 :Source: https://github.com/fulgerulnegru/django-celery-pulse
 :Download: https://pypi.org/project/django-celery-pulse/
