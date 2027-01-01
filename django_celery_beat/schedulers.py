@@ -27,7 +27,7 @@ from kombu.utils.json import dumps, loads
 from .clockedschedule import clocked
 from .models import (ClockedSchedule, CrontabSchedule, IntervalSchedule,
                      PeriodicTask, PeriodicTasks, SolarSchedule)
-from .utils import NEVER_CHECK_TIMEOUT, aware_now, now
+from .utils import NEVER_CHECK_TIMEOUT, aware_now, ensure_aware, now
 
 # This scheduler must wake up more frequently than the
 # regular of 5 minutes because it needs to take external
@@ -201,10 +201,9 @@ class ModelEntry(ScheduleEntry):
 
         # START DATE: only run after the `start_time`, if one exists.
         if self.model.start_time is not None:
-            now = self._default_now()
-            if getattr(settings, 'DJANGO_CELERY_BEAT_TZ_AWARE', True):
-                now = maybe_make_aware(self._default_now())
-            if now < self.model.start_time:
+            # A naive _default_now() is UTC, a naive start_time is local time.
+            now = maybe_make_aware(self._default_now())
+            if now < ensure_aware(self.model.start_time):
                 # The datetime is before the start date - don't run.
                 # send a delay to retry on start_time
                 current_tz = now.tzinfo
@@ -216,8 +215,8 @@ class ModelEntry(ScheduleEntry):
 
         # EXPIRED TASK: Disable task when expired
         if self.model.expires is not None:
-            now = self._default_now()
-            if now >= self.model.expires:
+            now = maybe_make_aware(self._default_now())
+            if now >= ensure_aware(self.model.expires):
                 return self._disable_when_due(self._disable)
 
         # ONE OFF TASK: Disable one off tasks after they've ran once
@@ -252,6 +251,15 @@ class ModelEntry(ScheduleEntry):
         obj = type(self.model)._default_manager.get(pk=self.model.pk)
         for field in self.save_fields:
             setattr(obj, field, getattr(self.model, field))
+        if obj.last_run_at:
+            # Naive last_run_at values are UTC (see is_due()). Django would
+            # take them as TIME_ZONE when USE_TZ is True, and some databases
+            # reject aware datetimes when it is False.
+            last_run_at = maybe_make_aware(obj.last_run_at)
+            if not getattr(settings, 'USE_TZ', False):
+                last_run_at = last_run_at.astimezone(
+                    datetime_timezone.utc).replace(tzinfo=None)
+            obj.last_run_at = last_run_at
         # Write only those columns: a full save would insert the task again
         # if it was deleted after the get() above, and would overwrite
         # edits made in the meantime.

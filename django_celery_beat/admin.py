@@ -16,7 +16,7 @@ from kombu.utils.json import loads
 
 from .models import (ClockedSchedule, CrontabSchedule, IntervalSchedule,
                      PeriodicTask, PeriodicTasks, SolarSchedule)
-from .utils import is_database_scheduler
+from .utils import ensure_aware, is_database_scheduler
 
 
 class TaskSelectWidget(Select):
@@ -286,7 +286,7 @@ class PeriodicTaskAdmin(admin.ModelAdmin):
         # An absolute expiry that has already passed would make the worker
         # discard a task the user explicitly asked to run.
         if expires and not (
-            isinstance(expires, datetime) and expires <= timezone.now()
+            isinstance(expires, datetime) and expires <= ensure_aware(timezone.now())
         ):
             options['expires'] = expires
 
