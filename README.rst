@@ -33,6 +33,16 @@ What you get over django-celery-beat 2.9.0
   while it saves the run state. *2.15.0*
 * **Impossible crontabs** such as 31 February are rejected and no longer stop
   beat (#748). *2.15.0*
+* **``USE_TZ = False`` works:** beat saves its state, and ``start_time``,
+  ``expires`` and clocked tasks use the right time (#951, #924). *2.16.0*
+* **One-off tasks are not sent twice** when beat is killed after sending them.
+  *2.16.0*
+* **Re-enabled tasks wait for their next run** instead of starting at once.
+  *2.16.0*
+* **Fewer queries on a busy beat:** it looks for schedule changes at most once
+  per second, see `How often beat looks for changes`_ (#909). *2.16.0*
+* **Optional cleanup:** beat can disable tasks that were removed from
+  ``CELERY_BEAT_SCHEDULE``. *2.16.0*
 * **Beat starts on Oracle and MySQL** again: the crontab exclude query no
   longer casts the ``hour`` column or uses SQL ``%`` (#1054, #922). *2.11.0*
 * **Crontab tasks with a ``start_time`` run on time:** no more runs up to
@@ -122,7 +132,7 @@ Celery Pulse is distributed under the same BSD 3-Clause license as
 
 |build-status| |coverage| |license| |pyversion| |pyimp|
 
-:Version: 2.15.0
+:Version: 2.16.0
 :Web: http://django-celery-beat.readthedocs.io/
 :Source: https://github.com/fulgerulnegru/django-celery-pulse
 :Download: https://pypi.org/project/django-celery-pulse/

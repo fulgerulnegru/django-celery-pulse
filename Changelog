@@ -7,6 +7,34 @@
 Next
 ====
 
+.. _version-2.16.0:
+
+2.16.0 (Celery Pulse)
+=====================
+:release-date: 2027-01-01
+
+- Beat works with ``USE_TZ = False``, and with every combination of ``USE_TZ``
+  and ``DJANGO_CELERY_BEAT_TZ_AWARE``: it no longer fails when it saves its
+  state, and ``start_time``, ``expires`` and clocked tasks are no longer
+  shifted by the UTC offset (#47, #48).
+- A one-off task is saved as soon as it was sent, so it is not sent again if
+  beat is killed before the next sync (#49).
+- The first periodic task added to an empty database is detected right away
+  (#44).
+- A task re-enabled with "Enable selected tasks" or "Toggle activity" in the
+  admin waits for its next regular run instead of starting at once (#52).
+- An entry keeps the Celery app of the scheduler after its first run (#50).
+- Beat looks for schedule changes at most once per second instead of on every
+  tick. Change this with the new setting
+  ``DJANGO_CELERY_BEAT_SCHEDULE_CHECK_INTERVAL``; ``0`` restores the old
+  behaviour (#53).
+- New setting ``DJANGO_CELERY_BEAT_DISABLE_REMOVED_TASKS``, off by default:
+  beat disables tasks that were removed from ``CELERY_BEAT_SCHEDULE`` when it
+  starts (#54).
+- Docs: use ``PeriodicTasks.update_changed()`` after a bulk update (#55).
+- New migration ``0024``: adds the column
+  ``PeriodicTask.beat_schedule_state``.
+
 .. _version-2.15.0:
 
 2.15.0 (Celery Pulse)
