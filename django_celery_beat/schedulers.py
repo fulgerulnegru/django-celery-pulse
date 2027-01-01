@@ -577,6 +577,27 @@ class DatabaseScheduler(Scheduler):
         self._dirty.add(new_entry.name)
         return new_entry
 
+    def apply_async(self, entry, producer=None, advance=True, **kwargs):
+        result = super().apply_async(
+            entry, producer=producer, advance=advance, **kwargs)
+        # Save a one-off as soon as it was sent. Otherwise the run is only
+        # known in memory until the next sync(), and a beat that is killed
+        # before that sends the task again when it restarts.
+        model = getattr(entry, 'model', None)
+        if getattr(model, 'one_off', False) and entry.name in self._dirty:
+            self._save_sent_one_off(entry)
+        return result
+
+    def _save_sent_one_off(self, entry):
+        try:
+            close_old_connections()
+            entry.save()
+        except (DatabaseError, InterfaceError, ObjectDoesNotExist) as exc:
+            # Still dirty: sync() tries again.
+            warning('Cannot save one-off task %r yet: %r', entry.name, exc)
+        else:
+            self._dirty.discard(entry.name)
+
     def sync(self):
         if logger.isEnabledFor(logging.DEBUG):
             debug('Writing entries...')
