@@ -30,7 +30,7 @@ from django.utils.translation import gettext_lazy as _
 from . import querysets, validators
 from .clockedschedule import clocked
 from .tzcrontab import TzAwareCrontab
-from .utils import make_aware, now
+from .utils import ensure_aware, make_aware, now, to_field_timezone
 
 _CRON_DESCRIPTOR_OPTIONS = CronDescriptorOptions()
 _CRON_DESCRIPTOR_OPTIONS.use_24hour_time_format = False
@@ -255,12 +255,12 @@ class ClockedSchedule(models.Model):
 
     @property
     def schedule(self):
-        c = clocked(clocked_time=self.clocked_time)
+        c = clocked(clocked_time=ensure_aware(self.clocked_time))
         return c
 
     @classmethod
     def from_schedule(cls, schedule):
-        spec = {'clocked_time': schedule.clocked_time}
+        spec = {'clocked_time': to_field_timezone(schedule.clocked_time)}
         try:
             return cls.objects.get(**spec)
         except cls.DoesNotExist:
@@ -455,6 +455,7 @@ class CrontabSchedule(models.Model):
         woken up at the *next* match, a year or more later (#1044).
         """
         schedule = self.schedule
+        initial_start_time = ensure_aware(initial_start_time)
         # Match the cron fields in the crontab's own timezone, the same
         # frame remaining_delta() evaluates them in.
         start_time = initial_start_time.astimezone(schedule.tz)
@@ -764,7 +765,11 @@ class PeriodicTask(models.Model):
 
     @property
     def expires_(self):
-        return self.expires or self.expire_seconds
+        # Aware, because Celery takes naive datetimes as UTC while the field
+        # is in local time when USE_TZ is False.
+        if self.expires:
+            return ensure_aware(self.expires)
+        return self.expire_seconds
 
     def __str__(self):
         fmt = '{0.name}: {{no schedule}}'
@@ -797,4 +802,4 @@ class PeriodicTask(models.Model):
         if self.crontab:
             return self.crontab.due_start_time(self.start_time, tz)
         else:
-            return self.start_time
+            return ensure_aware(self.start_time)

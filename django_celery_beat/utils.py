@@ -35,6 +35,26 @@ def make_aware(value):
     return value
 
 
+def ensure_aware(value):
+    """Return a datetime read from a model field as an aware datetime.
+
+    With ``USE_TZ=False`` the fields hold naive datetimes in ``TIME_ZONE``.
+    Aware datetimes are returned unchanged.
+    """
+    return make_aware(value) if timezone.is_naive(value) else value
+
+
+def to_field_timezone(value):
+    """Return an aware datetime in the form that model fields accept.
+
+    That is naive, in ``TIME_ZONE``, when ``USE_TZ=False``: some databases
+    reject aware datetimes then.
+    """
+    if getattr(settings, 'USE_TZ', False) or timezone.is_naive(value):
+        return value
+    return timezone.make_naive(value, timezone.get_default_timezone())
+
+
 def now():
     """Return the current date and time."""
     if getattr(settings, 'USE_TZ', False):

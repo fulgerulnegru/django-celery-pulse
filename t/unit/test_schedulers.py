@@ -17,6 +17,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from celery.schedules import crontab, schedule, solar
+from celery.utils.time import maybe_make_aware
 from django.contrib.admin.sites import AdminSite
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.exceptions import ObjectDoesNotExist
@@ -697,6 +698,99 @@ class test_ModelEntry(SchedulerCase):
         isdue, delay = e2.is_due()
         assert not isdue
         assert delay == NEVER_CHECK_TIMEOUT
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize('tz_aware', [True, False])
+@pytest.mark.parametrize('use_tz', [True, False])
+class test_time_zone_settings(SchedulerCase):
+    """Every USE_TZ / DJANGO_CELERY_BEAT_TZ_AWARE combination (#47, #48)."""
+
+    @pytest.fixture(autouse=True)
+    def time_zone_settings(self, use_tz, tz_aware):
+        self.app.conf.timezone = 'Asia/Tokyo'  # UTC+9
+        self.app.conf.beat_schedule = {}
+        self.app.conf.result_expires = None
+        with override_settings(
+            USE_TZ=use_tz, TIME_ZONE='Asia/Tokyo',
+            DJANGO_CELERY_BEAT_TZ_AWARE=tz_aware,
+        ):
+            yield
+
+    def _entry(self, **kwargs):
+        m = self.create_model_interval(
+            schedule(timedelta(seconds=10)), **kwargs)
+        m.save()
+        # timezone.now() is how Django and the admin fill these fields.
+        PeriodicTask.objects.filter(pk=m.pk).update(
+            date_changed=timezone.now() - timedelta(minutes=1))
+        m = PeriodicTask.objects.get(pk=m.pk)
+        return m, schedulers.ModelEntry(m, app=self.app)
+
+    def test_run_state_survives_saving(self):
+        m, e = self._entry()
+        before = datetime.now(dt_timezone.utc)
+        e = next(e)
+        e.save()
+
+        m = PeriodicTask.objects.get(pk=m.pk)
+        assert m.total_run_count == 1
+        e = schedulers.ModelEntry(m, app=self.app)
+        assert abs(maybe_make_aware(e.last_run_at) - before) \
+            < timedelta(seconds=5)
+        assert not e.is_due().is_due
+
+    def test_start_time(self):
+        _, e = self._entry(start_time=timezone.now() - timedelta(hours=1))
+        assert e.is_due().is_due
+
+        _, e = self._entry(start_time=timezone.now() + timedelta(hours=1))
+        isdue, delay = e.is_due()
+        assert not isdue
+        assert 3590 <= delay <= 3600
+
+    def test_start_time_of_crontab(self):
+        m = self.create_model_crontab(
+            crontab(minute='0'),
+            start_time=timezone.now() + timedelta(hours=1))
+        m.save()
+        m = PeriodicTask.objects.get(pk=m.pk)
+        isdue, delay = schedulers.ModelEntry(m, app=self.app).is_due()
+        assert not isdue
+        assert 3590 <= delay <= 7200
+
+    def test_expires(self):
+        m, e = self._entry(expires=timezone.now() + timedelta(hours=1))
+        assert e.is_due().is_due
+        # The worker and the admin action get the same moment.
+        for options in (e.options, PeriodicTaskAdmin._send_options(m)):
+            remaining = options['expires'] - datetime.now(dt_timezone.utc)
+            assert timedelta(minutes=59) < remaining <= timedelta(hours=1)
+
+        m, e = self._entry(expires=timezone.now() - timedelta(hours=1))
+        assert not e.is_due().is_due
+        m.refresh_from_db()
+        assert m.enabled is False
+        assert 'expires' not in PeriodicTaskAdmin._send_options(m)
+
+    def test_clocked(self):
+        for minutes, expected in ((-1, True), (60, False)):
+            clocked_time = timezone.now() + timedelta(minutes=minutes)
+            row = ClockedSchedule.objects.create(clocked_time=clocked_time)
+            row.refresh_from_db()
+            assert row.schedule.is_due(None).is_due is expected
+            # Reading the schedule back finds the same row.
+            assert ClockedSchedule.from_schedule(row.schedule) == row
+
+    def test_beat_runs_and_syncs(self):
+        m, _ = self._entry()
+        with patch.object(self.app, 'send_task') as send:
+            s = schedulers.DatabaseScheduler(app=self.app)
+            s.tick()
+            s.sync()
+        assert send.call_count == 1
+        m.refresh_from_db()
+        assert m.total_run_count == 1
 
 
 @pytest.mark.django_db
