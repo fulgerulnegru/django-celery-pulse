@@ -1234,6 +1234,64 @@ class test_DatabaseScheduler(SchedulerCase):
         self.s._dirty.add('does-not-exist')
         self.s.sync()
 
+    def _reserve_then_race(self, race):
+        """Reserve m2 and run ``race`` after save() has loaded its row."""
+        self.s.reserve(self.s.schedule[self.m2.name])
+        manager = PeriodicTask._default_manager
+        original_get = type(manager.all()).get
+
+        def get_then_race(queryset, *args, **kwargs):
+            obj = original_get(queryset, *args, **kwargs)
+            if obj.pk == self.m2.pk:
+                race()
+            return obj
+
+        return patch.object(type(manager.all()), 'get', get_then_race)
+
+    def test_sync_does_not_recreate_task_deleted_while_saving(self):
+        # m1 is dirty too and must be saved whatever happens to m2.
+        self.s.reserve(self.s.schedule[self.m1.name])
+
+        with self._reserve_then_race(
+            PeriodicTask.objects.filter(pk=self.m2.pk).delete
+        ):
+            self.s.sync()
+
+        assert not PeriodicTask.objects.filter(name=self.m2.name).exists()
+        self.m1.refresh_from_db()
+        assert self.m1.total_run_count == 1
+
+    def test_save_raises_does_not_exist_for_deleted_task(self):
+        entry = self.s.schedule[self.m2.name]
+
+        with self._reserve_then_race(
+            PeriodicTask.objects.filter(pk=self.m2.pk).delete
+        ), pytest.raises(PeriodicTask.DoesNotExist):
+            entry.save()
+
+    def test_save_keeps_error_when_task_still_exists(self):
+        entry = self.s.schedule[self.m2.name]
+
+        with patch.object(PeriodicTask, 'save',
+                          side_effect=DatabaseError('boom')), \
+                pytest.raises(DatabaseError, match='boom'):
+            entry.save()
+
+    def test_sync_keeps_edits_made_while_saving(self):
+        def edit():
+            PeriodicTask.objects.filter(pk=self.m2.pk).update(
+                args='[16, 16]', enabled=False)
+
+        before = self.m2.date_changed
+        with self._reserve_then_race(edit):
+            self.s.sync()
+
+        self.m2.refresh_from_db()
+        assert self.m2.args == '[16, 16]'
+        assert self.m2.enabled is False
+        assert self.m2.total_run_count == 1
+        assert self.m2.date_changed > before
+
     def test_sync_rollback_on_save_error(self):
         self.s.schedule[self.m1.name] = EntrySaveRaises(self.m1, app=self.app)
         self.s._dirty.add(self.m1.name)
