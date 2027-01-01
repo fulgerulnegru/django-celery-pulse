@@ -3,12 +3,29 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "daily"
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Europe/Bucharest"
     cooldown:
       default-days: 7
+    groups:
+      # CodeQL needs the same version in all its steps, so update actions together.
+      github-actions:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
-      interval: "daily"
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "Europe/Bucharest"
     cooldown:
       default-days: 7
+    groups:
+      # Celery and Django define the supported versions; review them on their own.
+      python:
+        patterns: ["*"]
+        exclude-patterns: ["celery", "django"]
+        update-types: ["minor", "patch"]
