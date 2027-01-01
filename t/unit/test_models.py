@@ -274,6 +274,52 @@ class OneToOneRelTestCase(TestCase):
         # Check the `PeriodicTasks` does be updated.
 
 
+class CrontabNeverOccursTestCase(TestCase):
+    def test_impossible_dates_are_rejected(self):
+        for day_of_month, month_of_year in (
+            ('31', '2'),
+            ('30', '2'),
+            ('30,31', '2'),
+            ('31', '4,6,9,11'),
+            ('31', '2-2'),
+        ):
+            with self.subTest(day=day_of_month, month=month_of_year):
+                cron = CrontabSchedule(
+                    day_of_month=day_of_month, month_of_year=month_of_year)
+                with self.assertRaisesMessage(ValidationError, 'never occurs'):
+                    cron.full_clean()
+                with self.assertRaises(ValueError):
+                    cron.schedule
+
+    def test_possible_dates_are_accepted(self):
+        for day_of_month, month_of_year in (
+            ('*', '*'),
+            ('29', '2'),        # leap years
+            ('29-31', '2'),
+            ('31', '2,3'),
+            ('31', '*'),
+            ('30', '4'),
+            ('*/7', '2'),
+        ):
+            with self.subTest(day=day_of_month, month=month_of_year):
+                cron = CrontabSchedule(
+                    day_of_month=day_of_month, month_of_year=month_of_year)
+                cron.full_clean()
+                assert cron.schedule
+
+    def test_integers_from_beat_schedule(self):
+        # crontab(day_of_month=31) keeps the int until the row is reloaded.
+        assert CrontabSchedule(day_of_month=31, month_of_year=3).schedule
+        with self.assertRaises(ValueError):
+            CrontabSchedule(day_of_month=31, month_of_year=2).schedule
+
+    def test_unparsable_values_keep_their_own_error(self):
+        cron = CrontabSchedule(day_of_month='xxx', month_of_year='2')
+        with self.assertRaises(ValidationError) as caught:
+            cron.full_clean()
+        self.assertEqual(list(caught.exception.message_dict), ['day_of_month'])
+
+
 class HumanReadableTestCase(TestCase):
     def test_good(self):
         """Valid crontab display."""

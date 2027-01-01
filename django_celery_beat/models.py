@@ -4,6 +4,7 @@ try:
 except ImportError:
     from backports.zoneinfo import available_timezones
 
+from calendar import monthrange
 from datetime import timedelta
 
 import timezone_field
@@ -380,6 +381,29 @@ class CrontabSchedule(models.Model):
             cronexp(self.day_of_week), str(self.timezone)
         )
 
+    @staticmethod
+    def _never_occurs(days, months):
+        """Whether no month has any of the days, e.g. 31 February."""
+        # 2024 is a leap year, so 29 February counts as a valid date.
+        longest = max(monthrange(2024, month)[1] for month in months)
+        return min(days) > longest
+
+    def _never_occurs_message(self):
+        return (
+            f'Day of month {self.day_of_month!r} never occurs in '
+            f'month of year {self.month_of_year!r}.'
+        )
+
+    def clean(self):
+        super().clean()
+        try:
+            days = schedules.crontab_parser(31, 1).parse(self.day_of_month)
+            months = schedules.crontab_parser(12, 1).parse(self.month_of_year)
+        except (ValueError, schedules.ParseException):
+            return  # reported by the field validators
+        if self._never_occurs(days, months):
+            raise ValidationError(self._never_occurs_message())
+
     @property
     def schedule(self):
         crontab = schedules.crontab(
@@ -389,6 +413,11 @@ class CrontabSchedule(models.Model):
             day_of_month=self.day_of_month,
             month_of_year=self.month_of_year,
         )
+        # Celery >= 5.7 rejects a date that never occurs above. Older
+        # versions fail later, in is_due(), which stops beat. Fail here
+        # for them too: the scheduler then skips only this task.
+        if self._never_occurs(crontab.day_of_month, crontab.month_of_year):
+            raise ValueError(self._never_occurs_message())
         if getattr(settings, 'DJANGO_CELERY_BEAT_TZ_AWARE', True):
             crontab = TzAwareCrontab(
                 minute=self.minute,
