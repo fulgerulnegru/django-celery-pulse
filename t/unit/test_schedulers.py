@@ -1295,6 +1295,62 @@ class test_DatabaseScheduler(SchedulerCase):
         assert self.m2.name not in self.s.schedule
         assert self.s.flushed == 2
 
+    def _send_one_off(self, **kwargs):
+        PeriodicTask.objects.all().delete()
+        m = self.create_model(one_off=True, **kwargs)
+        m.save()
+        # date_changed is where beat starts counting: make it due now.
+        PeriodicTask.objects.filter(pk=m.pk).update(
+            date_changed=timezone.now() - timedelta(minutes=1))
+        s = self.Scheduler(app=self.app)
+        s._last_sync = monotonic()  # no regular sync
+        with patch.object(self.app, 'send_task') as send:
+            s.tick()
+        return m, s, send
+
+    def _one_off_schedules(self):
+        interval = IntervalSchedule.objects.create(every=5, period='seconds')
+        clocked_time = ClockedSchedule.objects.create(
+            clocked_time=timezone.now() - timedelta(seconds=5))
+        return {'interval': interval}, {'clocked': clocked_time}
+
+    def test_one_off_is_not_sent_again_after_beat_was_killed(self):
+        for kwargs in self._one_off_schedules():
+            m, s, send = self._send_one_off(**kwargs)
+            assert send.call_count == 1
+            assert m.name not in s._dirty
+            m.refresh_from_db()
+            assert m.total_run_count == 1
+            assert m.last_run_at
+
+            # s is dropped without sync(), as when the process is killed.
+            restarted = self.Scheduler(app=self.app)
+            with patch.object(self.app, 'send_task') as send:
+                restarted.tick()
+            assert not send.called
+            m.refresh_from_db()
+            assert m.enabled is False
+
+    def test_one_off_stays_dirty_when_it_cannot_be_saved(self):
+        kwargs, _ = self._one_off_schedules()
+        with patch.object(EntryTrackSave, 'save',
+                          side_effect=OperationalError('Lost connection')):
+            m, s, send = self._send_one_off(**kwargs)
+        assert send.call_count == 1
+        assert m.name in s._dirty
+
+        s.sync()
+        m.refresh_from_db()
+        assert m.total_run_count == 1
+
+    def test_recurring_task_is_not_saved_on_every_run(self):
+        e = self.s.schedule[self.m1.name]
+        self.s._last_sync = monotonic()
+        self.s.reserve(e)
+        with patch.object(self.app, 'send_task'):
+            self.s.apply_async(e, advance=False)
+        assert self.m1.name in self.s._dirty
+
     def test_sync_not_dirty(self):
         self.s._dirty.clear()
         self.s.sync()
