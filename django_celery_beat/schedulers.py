@@ -228,7 +228,23 @@ class ModelEntry(ScheduleEntry):
         obj = type(self.model)._default_manager.get(pk=self.model.pk)
         for field in self.save_fields:
             setattr(obj, field, getattr(self.model, field))
-        obj.save()
+        # Write only those columns: a full save would insert the task again
+        # if it was deleted after the get() above, and would overwrite
+        # edits made in the meantime.
+        columns = {field.name for field in obj._meta.concrete_fields}
+        update_fields = columns.intersection(
+            [*self.save_fields, 'date_changed'])
+        using = obj._state.db
+        try:
+            with transaction.atomic(using=using):
+                obj.save(update_fields=update_fields)
+        except DatabaseError as exc:
+            # Django raises DatabaseError when no row was updated.
+            manager = type(obj)._default_manager.using(using)
+            if manager.filter(pk=obj.pk).exists():
+                raise
+            raise type(obj).DoesNotExist(
+                f'Periodic task {self.name!r} was deleted') from exc
 
     @classmethod
     def to_model_schedule(cls, schedule):
