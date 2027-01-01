@@ -1110,6 +1110,37 @@ class test_DatabaseScheduler(SchedulerCase):
         with pytest.raises(KeyError):
             self.s.schedule.__getitem__(self.m3.name)
 
+    def test_first_task_in_empty_database_is_detected(self):
+        PeriodicTask.objects.all().delete()
+        PeriodicTasks.objects.all().delete()
+        self.app.conf.result_expires = None
+        self.app.conf.beat_schedule = {}
+        s = self.Scheduler(app=self.app)
+        assert not s.schedule
+        assert PeriodicTasks.last_change() is None
+
+        m = self.create_model_interval(schedule(timedelta(seconds=10)))
+        m.save()
+        assert m.name in s.schedule
+
+        # Nothing else changed: no further reload.
+        flushed = s.flushed
+        assert m.name in s.schedule
+        assert s.flushed == flushed
+
+    def test_first_task_survives_database_error_while_reloading(self):
+        PeriodicTask.objects.all().delete()
+        PeriodicTasks.objects.all().delete()
+        self.app.conf.result_expires = None
+        s = self.Scheduler(app=self.app)
+        m = self.create_model_interval(schedule(timedelta(seconds=10)))
+        m.save()
+
+        with patch.object(s, 'enabled_models',
+                          side_effect=OperationalError('Lost connection')):
+            assert m.name not in s.schedule
+        assert m.name in s.schedule
+
     def test_should_sync(self):
         assert self.s.should_sync()
         self.s._last_sync = monotonic()

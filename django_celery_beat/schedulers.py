@@ -359,6 +359,7 @@ class DatabaseScheduler(Scheduler):
 
     _schedule = None
     _last_timestamp = None
+    _no_marker_yet = False
     _initial_read = True
     _heap_invalidated = False
     _last_full_sync = None
@@ -549,6 +550,12 @@ class DatabaseScheduler(Scheduler):
             return False
 
         try:
+            if ts and self._no_marker_yet:
+                # First change ever: there is no older timestamp to compare
+                # with, because the PeriodicTasks row did not exist when
+                # the tasks were read.
+                self._no_marker_yet = False
+                return True
             if ts and ts > (last or ts):
                 return True
         finally:
@@ -636,12 +643,14 @@ class DatabaseScheduler(Scheduler):
         initial = update = False
         current_time = datetime.now()
         last_timestamp = self._last_timestamp
+        no_marker_yet = self._no_marker_yet
         last_full_sync = self._last_full_sync
 
         if self._initial_read:
             debug('DatabaseScheduler: initial read')
             initial = update = True
             self._initial_read = False
+            self._no_marker_yet = self.Changes.last_change() is None
             self._last_full_sync = current_time
         elif self.schedule_changed():
             info('DatabaseScheduler: Schedule changed.')
@@ -675,6 +684,7 @@ class DatabaseScheduler(Scheduler):
                 )
                 # Forget this attempt, so the next check reloads again.
                 self._last_timestamp = last_timestamp
+                self._no_marker_yet = no_marker_yet
                 self._last_full_sync = last_full_sync
                 return self._schedule
             # the schedule changed, invalidate the heap in Scheduler.tick
