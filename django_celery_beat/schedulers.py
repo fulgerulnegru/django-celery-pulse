@@ -283,9 +283,16 @@ class ModelEntry(ScheduleEntry):
 
     @classmethod
     def from_entry(cls, name, app=None, **entry):
-        obj, created = PeriodicTask._default_manager.update_or_create(
-            name=name, defaults=cls._unpack_fields(**entry),
-        )
+        states = PeriodicTask.BeatSchedule
+        defaults = cls._unpack_fields(**entry)
+        defaults['beat_schedule_state'] = states.LISTED
+        manager = PeriodicTask._default_manager
+        if manager.filter(
+            name=name, beat_schedule_state=states.REMOVED
+        ).exists():
+            # Beat disabled it when it left the settings, and it is back.
+            defaults.setdefault('enabled', True)
+        obj, created = manager.update_or_create(name=name, defaults=defaults)
         return cls(obj, app=app)
 
     @classmethod
@@ -376,6 +383,36 @@ class DatabaseScheduler(Scheduler):
     def setup_schedule(self):
         self.install_default_entries(self.schedule)
         self.update_from_dict(self.app.conf.beat_schedule)
+        if getattr(
+            settings, 'DJANGO_CELERY_BEAT_DISABLE_REMOVED_TASKS', False
+        ):
+            self.disable_removed_tasks()
+
+    def disable_removed_tasks(self):
+        """Disable tasks that are no longer in ``CELERY_BEAT_SCHEDULE``.
+
+        Only tasks that beat copied from the settings are touched, never the
+        ones created in the admin or in code.
+        """
+        states = self.Model.BeatSchedule
+        listed = set(self.app.conf.beat_schedule or ())
+        if self.app.conf.result_expires:
+            listed.add('celery.backend_cleanup')
+        removed = [
+            task for task in self.Model._default_manager.filter(
+                enabled=True, beat_schedule_state=states.LISTED)
+            if task.name not in listed
+        ]
+        for task in removed:
+            info('DatabaseScheduler: disabling %r, it was removed from '
+                 'CELERY_BEAT_SCHEDULE', task.name)
+            task.enabled = False
+            task.beat_schedule_state = states.REMOVED
+            task.save(update_fields=[
+                'enabled', 'beat_schedule_state', 'last_run_at',
+                'date_changed',
+            ])
+            self.schedule.pop(task.name, None)
 
     def all_as_schedule(self):
         debug('DatabaseScheduler: Fetching database schedule')

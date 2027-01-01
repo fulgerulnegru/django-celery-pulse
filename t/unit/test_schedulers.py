@@ -799,6 +799,62 @@ class test_DatabaseSchedulerFromAppConf(SchedulerCase):
 
         assert 'MessageGroupId' not in entry.options
 
+    def _start_beat(self, *names, **entry_options):
+        self.app.conf.result_expires = None
+        self.app.conf.beat_schedule = {
+            name: {'task': f'tasks.{name}', 'schedule': 60, **entry_options}
+            for name in names
+        }
+        return schedulers.DatabaseScheduler(app=self.app)
+
+    def test_removed_task_stays_enabled_by_default(self):
+        self._start_beat('a', 'b')
+        s = self._start_beat('a')
+        assert {'a', 'b'} <= set(s.schedule)
+
+    @override_settings(DJANGO_CELERY_BEAT_DISABLE_REMOVED_TASKS=True)
+    def test_removed_task_is_disabled(self):
+        by_hand = self.create_model_interval(schedule(timedelta(seconds=60)))
+        by_hand.save()
+        self._start_beat('a', 'b')
+        PeriodicTask.objects.filter(name='b').update(
+            last_run_at=timezone.now())
+
+        s = self._start_beat('a')
+
+        assert 'a' in s.schedule
+        assert by_hand.name in s.schedule
+        assert 'b' not in s.schedule
+        b = PeriodicTask.objects.get(name='b')
+        assert b.enabled is False
+        assert b.last_run_at is None
+
+        # Back in the settings: enabled again.
+        s = self._start_beat('a', 'b')
+        assert 'b' in s.schedule
+        assert PeriodicTask.objects.get(name='b').enabled is True
+
+    @override_settings(DJANGO_CELERY_BEAT_DISABLE_REMOVED_TASKS=True)
+    def test_removed_task_enabled_by_hand_stays_enabled(self):
+        self._start_beat('a', 'b')
+        self._start_beat('a')
+        PeriodicTask.objects.filter(name='b').update(enabled=True)
+        assert 'b' in self._start_beat('a').schedule
+
+    @override_settings(DJANGO_CELERY_BEAT_DISABLE_REMOVED_TASKS=True)
+    def test_task_disabled_by_hand_is_not_enabled_by_beat(self):
+        self._start_beat('a')
+        PeriodicTask.objects.filter(name='a').update(enabled=False)
+        assert 'a' not in self._start_beat('a').schedule
+        self._start_beat()
+        assert 'a' not in self._start_beat('a').schedule
+
+    @override_settings(DJANGO_CELERY_BEAT_DISABLE_REMOVED_TASKS=True)
+    def test_entry_that_cannot_be_loaded_is_not_removed(self):
+        self._start_beat('a')
+        self._start_beat('a', args=object())
+        assert PeriodicTask.objects.get(name='a').enabled is True
+
     def test_entry_without_beat_schedule_has_no_extra_options(self):
         self.app.conf.beat_schedule = {}
         model = self.create_model_interval(schedule(timedelta(seconds=10)))

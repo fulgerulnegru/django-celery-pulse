@@ -68,9 +68,9 @@ one of them may be installed at a time::
     pip install django-celery-pulse
 
 Then run ``python manage.py migrate``. Celery Pulse adds migrations
-``0020``-``0023`` on top of django-celery-beat 2.9.0's ``0019`` (an index, a
-help-text change, merging duplicate ``ClockedSchedule`` rows and a unique
-constraint).
+``0020``-``0024`` on top of django-celery-beat 2.9.0's ``0019`` (an index, a
+help-text change, merging duplicate ``ClockedSchedule`` rows, a unique
+constraint and a column that marks tasks from ``CELERY_BEAT_SCHEDULE``).
 
 With ``uv``, replace the dependency in ``pyproject.toml``::
 
@@ -434,6 +434,20 @@ To spin up a local development copy of django-celery-beat with Django admin at h
         $ docker-compose up --build
 
 Log-in as user ``admin`` with password ``admin``.
+
+
+Tasks removed from ``CELERY_BEAT_SCHEDULE``
+-------------------------------------------
+
+Beat copies the tasks in ``CELERY_BEAT_SCHEDULE`` to the database. By default a
+task stays there, enabled, after you remove it from the settings. Set
+``DJANGO_CELERY_BEAT_DISABLE_REMOVED_TASKS = True`` to have beat disable such
+tasks when it starts.
+
+Only tasks that came from the settings are disabled, never the ones you created
+in the admin. A task is enabled again when you put it back in the settings. Do
+not use this option if several projects with different settings share the same
+database.
 
 
 TZ Awareness:

@@ -699,6 +699,23 @@ class PeriodicTask(models.Model):
             'Detailed description about the details of this Periodic Task'),
     )
 
+    class BeatSchedule(models.IntegerChoices):
+        """Relation of a task to the ``CELERY_BEAT_SCHEDULE`` setting."""
+
+        NOT_LISTED = 0, _('Not from the settings')
+        LISTED = 1, _('From the settings')
+        REMOVED = 2, _('Disabled, removed from the settings')
+
+    # Written by DatabaseScheduler at startup. db_default keeps inserts from
+    # an older version working while a deployment is being rolled out.
+    beat_schedule_state = models.PositiveSmallIntegerField(
+        choices=BeatSchedule.choices,
+        default=BeatSchedule.NOT_LISTED, db_default=BeatSchedule.NOT_LISTED,
+        editable=False,
+        verbose_name=_('Beat Schedule State'),
+        help_text=_('Whether the task comes from CELERY_BEAT_SCHEDULE'),
+    )
+
     objects = querysets.PeriodicTaskQuerySet.as_manager()
     no_changes = False
 
